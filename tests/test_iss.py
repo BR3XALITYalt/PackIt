@@ -69,19 +69,23 @@ def test_optional_features_are_included_or_omitted():
     assert "MusicVolume = 800" in text
 
 
-def test_wav_and_no_music_variants():
-    wav = generate_iss(
-        base_config(music_file="/audio/tune.wav", music_autostart=True),
-        assets(music_rel=r"assets\music.wav", music_ext=".wav"),
-    )
-    assert "packit_music.wav" in wav
-    assert "MusicType = 'waveaudio'" in wav
-    assert "MusicAutoStart = True" in wav
-
+def test_no_music_variant():
     silent = generate_iss(base_config(), assets())
     assert "MusicFile = ''" in silent
+    assert "MusicType = 'mpegvideo'" in silent
     assert "packit_music" not in silent
     assert "WizardSilent" in silent
+
+
+def test_installed_music_always_uses_mp3_mci_type():
+    text = generate_iss(
+        base_config(music_file="/audio/tune.wav", music_autostart=True),
+        assets(music_rel=r"assets\music.mp3", music_ext=".mp3"),
+    )
+    assert "packit_music.mp3" in text
+    assert "MusicType = 'mpegvideo'" in text
+    assert "MusicAutoStart = True" in text
+    assert "waveaudio" not in text
 
 
 def test_embedded_pascal_uses_clean_extraction_and_cancel():

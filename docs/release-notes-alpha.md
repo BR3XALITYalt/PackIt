@@ -17,7 +17,9 @@ FreeArc files. You do not need to install Python or FreeArc.
 - Installer build with Inno Setup 6.2 or newer.
 - Installer icon, wizard side art, small header logo, brand color and license
   page.
-- Optional MP3 or WAV music with loop, autostart and volume settings.
+- Optional music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
+  PackIt converts non-MP3 music to MP3, with loop, autostart and volume
+  settings.
 - Start Menu shortcut, desktop shortcut, launch after install, extraction
   progress and cancel.
 - Save and open project files as `.packit.json`.

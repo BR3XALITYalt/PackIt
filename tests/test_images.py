@@ -1,5 +1,7 @@
+import wave
 from pathlib import Path
 
+import av
 import pytest
 from PIL import Image
 
@@ -99,11 +101,32 @@ def test_broken_image_raises_asset_error(tmp_path):
         prepare_branding(InstallerConfig(wizard_image=str(broken)), tmp_path / "stage")
 
 
-def test_unsupported_music_is_rejected(tmp_path):
-    ogg = tmp_path / "tune.ogg"
-    ogg.write_bytes(b"OggS")
-    with pytest.raises(AssetError):
-        prepare_branding(InstallerConfig(music_file=str(ogg)), tmp_path / "stage")
+def test_non_mp3_music_is_converted(tmp_path):
+    wav = tmp_path / "tune.wav"
+    with wave.open(str(wav), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(48000)
+        output.writeframes(b"\x00\x00" * 2048)
+
+    assets = prepare_branding(InstallerConfig(music_file=str(wav)), tmp_path / "stage")
+    mp3 = tmp_path / "stage" / "assets" / "music.mp3"
+    assert assets.music_rel == r"assets\music.mp3"
+    assert assets.music_ext == ".mp3"
+    assert mp3.is_file()
+    with av.open(str(mp3), mode="r") as container:
+        stream = container.streams.audio[0]
+        assert stream.codec_context.name.startswith("mp3")
+        assert stream.codec_context.sample_rate == 44100
+        assert stream.codec_context.layout.name == "stereo"
+
+
+def test_invalid_music_is_rejected(tmp_path):
+    bad = tmp_path / "tune.ogg"
+    bad.write_bytes(b"not audio")
+    with pytest.raises(AssetError, match="Could not convert the music file to MP3"):
+        prepare_branding(InstallerConfig(music_file=str(bad)), tmp_path / "stage")
+    assert not (tmp_path / "stage" / "assets" / "music.mp3").exists()
 
 
 def test_invalid_color_falls_back_to_default_preview():

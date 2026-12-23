@@ -104,22 +104,25 @@ def test_validate_missing_exe_and_output_is_file(tmp_path):
 def test_validate_branding(tmp_path):
     wav = tmp_path / "tune.wav"
     wav.write_bytes(b"RIFF")
-    bad = tmp_path / "tune.ogg"
-    bad.write_bytes(b"x")
+    ogg = tmp_path / "tune.ogg"
+    ogg.write_bytes(b"OggS")
     config = InstallerConfig(
-        brand_color="blue", music_file=str(bad), license_file=str(tmp_path / "missing.txt"),
+        brand_color="blue", music_file=str(ogg), license_file=str(tmp_path / "missing.txt"),
         wizard_image=str(tmp_path / "missing.png"),
     )
     errors = "\n".join(config.validate_branding())
     assert "Brand color must be a hex color" in errors
     assert "Wizard image file was not found" in errors
     assert "License file was not found" in errors
-    assert "Music file must be an .mp3 or .wav file." in errors
+    assert "Music file" not in errors
     config.brand_color = "#3B82F6"
-    config.music_file = str(wav)
     config.license_file = ""
     config.wizard_image = ""
     assert config.validate_branding() == []
+    config.music_file = str(wav)
+    assert config.validate_branding() == []
+    config.music_file = str(tmp_path / "missing.mp3")
+    assert "Music file was not found" in "\n".join(config.validate_branding())
 
 
 def test_round_trip_json():

@@ -399,10 +399,9 @@ def generate_iss(config: InstallerConfig, assets: BrandingAssets) -> str:
 
     if assets.music_rel:
         music_file = "packit_music" + assets.music_ext
-        music_type = "mpegvideo" if assets.music_ext == ".mp3" else "waveaudio"
     else:
         music_file = ""
-        music_type = "mpegvideo"
+    music_type = "mpegvideo"
 
     code = (
         _PASCAL_CODE

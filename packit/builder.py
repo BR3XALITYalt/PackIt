@@ -343,6 +343,8 @@ def build_installer(
             raise BuildError(str(exc)) from exc
         shutil.copyfile(tools.unarc_dll, stage_dir / "assets" / "unarc.dll")
         emit("log", "Prepared installer artwork, icon and wizard images.")
+        if assets.music_rel:
+            emit("log", "Background music is ready as MP3.")
 
         # ----- 4. Write the Inno Setup script -----
         iss_path = stage_dir / "installer.iss"

@@ -83,7 +83,6 @@ class WizardApp:
         self._preview_after_id: str | None = None
         self._poll_id: str | None = None
         self._preview_side_photo: ImageTk.PhotoImage | None = None
-        self._preview_small_photo: ImageTk.PhotoImage | None = None
         self._window_icon_photo: ImageTk.PhotoImage | None = None
         self._rail_logo_photo: ImageTk.PhotoImage | None = None
         self._rail_photos: list[ImageTk.PhotoImage] = []
@@ -659,11 +658,12 @@ class WizardApp:
         tk.Frame(left, bg=COLORS.outline_variant, height=1).pack(fill="x", pady=(6, 8))
         self._label(left, "Music", "title_medium").pack(anchor="w")
         self._label(
-            left, "Optional MP3 or WAV. Plays on the installer Welcome page.",
+            left, "Choose an audio file. PackIt converts it to MP3 for the Welcome page.",
             "body_small", fg=COLORS.on_surface_variant, anchor="w",
         ).pack(anchor="w", pady=(2, 6))
         self._asset_row(left, "Music file", "music_file", lambda: self._pick_asset("music_file", "Choose background music", [
-            ("Audio", "*.mp3 *.wav"), ("All files", "*.*"),
+            ("Audio files", "*.mp3 *.wav *.ogg *.flac *.m4a *.aac *.wma *.opus *.aiff *.aif *.mka"),
+            ("All files", "*.*"),
         ]))
 
         settings = tk.Frame(left, bg=COLORS.surface)
@@ -696,49 +696,93 @@ class WizardApp:
         inner.pack(fill="x", padx=12, pady=12)
         bg = COLORS.surface_container_low
         self._label(inner, "Welcome page preview", "title_medium", bg=bg).pack(anchor="w")
-        self._label(inner, "Shown at about 1x.", "body_small", fg=COLORS.on_surface_variant,
-                    bg=bg).pack(anchor="w", pady=(1, 0))
+        self._label(inner, "Inno Setup modern style, scaled down.", "body_small",
+                    fg=COLORS.on_surface_variant, bg=bg).pack(anchor="w", pady=(1, 0))
 
-        box = tk.Frame(inner, bg=COLORS.inverse_surface)
-        box.pack(anchor="w", pady=(10, 10))
-        self.preview_side_box = tk.Frame(box, bg=COLORS.surface_container_highest, width=125, height=239)
-        self.preview_side_box.pack(side="left")
+        # Inno Setup 6 base client is 497x360. The Welcome page is 314px high:
+        # a 164x314 image on the left, text from x=176, and a button strip below.
+        width, client_h = 300, 217
+        content_h, side_w = 189, 99
+        white = "#FFFFFF"
+        text_color = "#171D1B"
+        window = tk.Frame(
+            inner, bg=white, highlightthickness=1, highlightbackground="#BEC9C5", bd=0,
+        )
+        window.pack(anchor="w", pady=(10, 10))
+        title_bar = tk.Frame(window, bg=white, width=width, height=18)
+        title_bar.pack(fill="x")
+        title_bar.pack_propagate(False)
+        self.preview_window_title = tk.Label(
+            title_bar, text="Setup - Your Game", font=(self.family, -9),
+            fg=text_color, bg=white, anchor="w",
+        )
+        self.preview_window_title.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        tk.Label(title_bar, text="X", font=(self.family, -9), fg="#5F6368",
+                 bg=white).pack(side="right", padx=(0, 6))
+
+        client = tk.Frame(window, bg=white, width=width, height=client_h)
+        client.pack(fill="x")
+        client.pack_propagate(False)
+
+        page = tk.Frame(client, bg=white, width=width, height=content_h)
+        page.pack(fill="x")
+        page.pack_propagate(False)
+        self.preview_side_box = tk.Frame(page, bg=COLORS.surface_container_highest,
+                                         width=side_w, height=content_h)
+        self.preview_side_box.pack(side="left", fill="y")
         self.preview_side_box.pack_propagate(False)
         self.preview_side = tk.Label(
-            self.preview_side_box, bg=COLORS.surface_container_highest, fg=COLORS.on_surface_variant,
-            font=self._font("body_small"), wraplength=108, justify="center", bd=0,
+            self.preview_side_box, bg=COLORS.surface_container_highest,
+            fg=COLORS.on_surface_variant, font=(self.family, -9), wraplength=84,
+            justify="center", bd=0,
         )
         self.preview_side.pack(fill="both", expand=True)
 
-        mock = tk.Frame(box, bg=COLORS.surface_container_lowest, width=190, height=239)
-        mock.pack(side="left")
-        mock.pack_propagate(False)
-        white = COLORS.surface_container_lowest
-        header = tk.Frame(mock, bg=white)
-        header.pack(fill="x", padx=10, pady=(10, 0))
-        welcome = tk.Frame(header, bg=white)
-        welcome.pack(side="left", fill="x", expand=True)
-        self._label(welcome, "Welcome to", "label_small", fg=COLORS.on_surface_variant, bg=white).pack(anchor="w")
+        text_area = tk.Frame(page, bg=white)
+        text_area.pack(side="left", fill="both", expand=True, padx=(7, 12), pady=(10, 4))
         self.preview_title = tk.Label(
-            welcome, text="Your Game", font=self._font("title_small"), fg=COLORS.on_surface, bg=white,
-            justify="left", anchor="w", wraplength=112,
+            text_area, text="Welcome to Your Game Setup Wizard",
+            font=(self.family, -13, "bold"), fg=text_color, bg=white,
+            justify="left", anchor="w", wraplength=182,
         )
         self.preview_title.pack(anchor="w")
-        self.preview_small = tk.Label(header, bg=white, bd=0)
-        self.preview_small.pack(side="right", anchor="n")
-        self._label(mock, "Setup", "title_medium", fg=COLORS.primary, bg=white).pack(anchor="w", padx=10, pady=(8, 0))
-        self._label(mock, "Click Next to continue.", "body_small",
-                    fg=COLORS.on_surface_variant, bg=white).pack(anchor="w", padx=10, pady=(6, 0))
-        nav = tk.Frame(mock, bg=white)
-        nav.pack(side="bottom", fill="x", padx=10, pady=9)
-        self._label(nav, "Cancel", "label_small", fg=COLORS.on_surface_variant, bg=white).pack(side="left")
-        tk.Label(nav, text="Next >", font=self._font("label_small"), fg=COLORS.on_primary,
-                 bg=COLORS.primary, padx=8, pady=3).pack(side="right")
+        self.preview_body = tk.Label(
+            text_area, text="", font=(self.family, -10), fg=text_color, bg=white,
+            justify="left", anchor="w", wraplength=182,
+        )
+        self.preview_body.pack(anchor="w", pady=(6, 0))
+
+        self.preview_music_row = tk.Frame(text_area, bg=white)
+        self.preview_music_box = tk.Canvas(
+            self.preview_music_row, width=11, height=11, bg=white,
+            highlightthickness=0, bd=0,
+        )
+        self.preview_music_box.pack(side="left", anchor="n", pady=(1, 0))
+        self.preview_music_lbl = tk.Label(
+            self.preview_music_row, text="Play music during setup",
+            font=(self.family, -10), fg=text_color, bg=white, anchor="w",
+        )
+        self.preview_music_lbl.pack(side="left", padx=(5, 0))
+
+        tk.Frame(client, bg="#D4D4D4", height=1).pack(fill="x")
+        nav = tk.Frame(client, bg="#F0F0F0", width=width, height=27)
+        nav.pack(fill="x")
+        nav.pack_propagate(False)
+        self._preview_button(nav, "< Back", 149, 4, 46, 19, "#F0F0F0", "#DDDDDD", "#9A9A9A")
+        self._preview_button(nav, "Next >", 196, 4, 46, 19, "#F3F3F3", "#0078D4", text_color)
+        self._preview_button(nav, "Cancel", 248, 4, 46, 19, "#F3F3F3", "#B8B8B8", text_color)
 
         self._label(
             inner, "", "body_small", textvariable=self.music_summary_var, bg=bg,
             justify="left", anchor="w", wraplength=296,
         ).pack(fill="x", pady=(2, 0))
+
+    def _preview_button(self, parent: tk.Frame, text: str, x: int, y: int, width: int,
+                        height: int, bg: str, border: str, fg: str) -> None:
+        tk.Label(
+            parent, text=text, font=(self.family, -9), fg=fg, bg=bg, bd=0,
+            highlightthickness=1, highlightbackground=border, highlightcolor=border,
+        ).place(x=x, y=y, width=width, height=height)
 
     def _pick_asset(self, var_name: str, title: str, filetypes: list[tuple[str, str]]) -> None:
         current = self.vars[var_name].get().strip()
@@ -820,7 +864,8 @@ class WizardApp:
             size = ""
         mode = "Loops" if self.bools["music_loop"].get() else "Plays once"
         start = "starts on the Welcome page" if self.bools["music_autostart"].get() else "off until the player ticks it"
-        detail = ", ".join(part for part in (path.name, size, f"{mode}, {start}", f"volume {volume}%") if part)
+        name = path.name if path.suffix.lower() == ".mp3" else f"{path.name} (will convert to MP3)"
+        detail = ", ".join(part for part in (name, size, f"{mode}, {start}", f"volume {volume}%") if part)
         self.music_summary_var.set(f"Music: {detail}")
 
     def _volume_value(self) -> float | None:
@@ -839,33 +884,55 @@ class WizardApp:
                 pass
         self._preview_after_id = self.root.after(90, self._refresh_preview)
 
+    def _draw_preview_checkbox(self, checked: bool) -> None:
+        canvas = self.preview_music_box
+        canvas.delete("all")
+        if checked:
+            canvas.create_rectangle(1, 1, 10, 10, fill="#0067C0", outline="#0067C0")
+            canvas.create_line(3, 5, 5, 8, 8, 3, fill="#FFFFFF", width=2)
+        else:
+            canvas.create_rectangle(1, 1, 10, 10, fill="#FFFFFF", outline="#5F6368")
+
     def _refresh_preview(self) -> None:
         self._preview_after_id = None
         if not hasattr(self, "preview_side"):
             return
         config = self._collect_config()
-        self.preview_title.configure(text=config.display_name)
+        name = config.display_name
+        version = config.version.strip()
+        app_ver = f"{name} {version}".strip()
+        self.preview_window_title.configure(text=f"Setup - {name}")
+        self.preview_title.configure(text=f"Welcome to {name} Setup Wizard")
+        self.preview_body.configure(
+            text=(
+                f"This will install {app_ver} on your computer.\n\n"
+                "It is recommended that you close all other applications before continuing.\n\n"
+                "Click Next to continue, or Cancel to exit Setup."
+            )
+        )
+        music_path = config.music_file.strip()
+        has_music = bool(music_path) and Path(music_path).expanduser().is_file()
+        if has_music:
+            self._draw_preview_checkbox(bool(config.music_autostart))
+            if not self.preview_music_row.winfo_manager():
+                self.preview_music_row.pack(anchor="w", pady=(10, 0))
+        else:
+            self.preview_music_row.pack_forget()
         placeholder = COLORS.surface_container_highest
         try:
             preview = load_preview(config)
-            side = preview.wizard.resize((125, 239), Image.LANCZOS)
-            small = preview.small.copy()
-            small.thumbnail((48, 48), Image.LANCZOS)
+            side = preview.wizard.resize((99, 189), Image.LANCZOS)
             self._preview_side_photo = ImageTk.PhotoImage(side)
-            self._preview_small_photo = ImageTk.PhotoImage(small)
             self.preview_side_box.configure(bg=placeholder)
             self.preview_side.configure(image=self._preview_side_photo, text="", bg=placeholder)
-            self.preview_small.configure(image=self._preview_small_photo, text="")
         except Exception as exc:  # A broken custom image must not break the wizard.
             self._preview_side_photo = None
-            self._preview_small_photo = None
             message = str(exc).strip().splitlines()[0][:90]
             self.preview_side_box.configure(bg=COLORS.error_container)
             self.preview_side.configure(
                 image="", text=f"Preview unavailable\n\n{message}",
                 bg=COLORS.error_container, fg=COLORS.on_error_container,
             )
-            self.preview_small.configure(image="", text="")
 
     # ------------------------------------------------------------------ page 3: shortcuts
 
@@ -1168,9 +1235,10 @@ class WizardApp:
         for key in ("brand_color",):
             self.vars[key].trace_add("write", lambda *_a: self._loading or self._refresh_color_widgets())
             self.vars[key].trace_add("write", self._schedule_preview)
-        for key in ("wizard_image", "small_image", "icon_file", "game_name"):
+        for key in ("wizard_image", "small_image", "icon_file", "game_name", "version", "music_file"):
             self.vars[key].trace_add("write", self._schedule_preview)
         self.vars["music_file"].trace_add("write", lambda *_a: self._loading or self._update_music_summary())
+        self.bools["music_autostart"].trace_add("write", self._schedule_preview)
         for key in ("music_loop", "music_autostart"):
             self.bools[key].trace_add("write", lambda *_a: self._loading or self._update_music_summary())
         self.volume_var.trace_add("write", lambda *_a: self._loading or self._update_music_summary())

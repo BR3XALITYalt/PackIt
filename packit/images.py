@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
 
+from .audio import AudioError, convert_to_mp3
 from .models import DEFAULT_ACCENT, InstallerConfig
 
 WIZARD_SIZE = (404, 772)   # 164:314 aspect ratio at 2x for sharp high-DPI output
@@ -276,16 +277,20 @@ def load_preview(config: InstallerConfig) -> BrandingPreview:
     return BrandingPreview(accent=accent, wizard=wizard, small=small, icon=icon)
 
 
-def _copy_music(source: Path, dest_dir: Path) -> tuple[str, str]:
-    ext = source.suffix.lower()
-    if ext not in {".mp3", ".wav"}:
-        raise AssetError("Music file must be an .mp3 or .wav file.")
-    name = f"music{ext}"
-    try:
-        shutil.copyfile(source, dest_dir / name)
-    except OSError as exc:
-        raise AssetError(f"Could not copy the music file: {exc}") from exc
-    return name, ext
+def _prepare_music(source: Path, dest_dir: Path) -> tuple[str, str]:
+    name = "music.mp3"
+    target = dest_dir / name
+    if source.suffix.lower() == ".mp3":
+        try:
+            shutil.copyfile(source, target)
+        except OSError as exc:
+            raise AssetError(f"Could not copy the music file: {exc}") from exc
+    else:
+        try:
+            convert_to_mp3(source, target)
+        except AudioError as exc:
+            raise AssetError(str(exc)) from exc
+    return name, ".mp3"
 
 
 def _copy_license(source: Path, dest_dir: Path) -> str:
@@ -327,7 +332,7 @@ def prepare_branding(config: InstallerConfig, stage_dir: Path) -> BrandingAssets
     music_name = None
     music_ext = ""
     if config.music_file:
-        music_name, music_ext = _copy_music(Path(config.music_file).expanduser(), assets)
+        music_name, music_ext = _prepare_music(Path(config.music_file).expanduser(), assets)
 
     license_name = None
     if config.license_file:

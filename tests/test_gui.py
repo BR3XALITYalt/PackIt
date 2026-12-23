@@ -122,7 +122,7 @@ def test_color_volume_and_music_summary(app, tmp_path, game):
     assert app.vars["brand_color"].get() == "#14B8A6"
     assert app.color_hex_lbl.cget("text") == "#14B8A6"
 
-    assert "tune.wav" in app.music_summary_var.get()
+    assert "tune.wav (will convert to MP3)" in app.music_summary_var.get()
     assert "Loops" in app.music_summary_var.get()
     app.bools["music_loop"].set(False)
     assert "Plays once" in app.music_summary_var.get()
@@ -132,7 +132,14 @@ def test_color_volume_and_music_summary(app, tmp_path, game):
 
     pump(app.root, rounds=5, delay=0.04)
     assert app._preview_side_photo is not None
-    assert app.preview_title.cget("text") == "Starlight Quest"
+    assert app.preview_window_title.cget("text") == "Setup - Starlight Quest"
+    assert app.preview_title.cget("text") == "Welcome to Starlight Quest Setup Wizard"
+    assert "This will install Starlight Quest 2.3.4 on your computer." in app.preview_body.cget("text")
+    assert app.preview_music_row.winfo_manager() == "pack"
+
+    app.vars["music_file"].set("")
+    app._refresh_preview()
+    assert app.preview_music_row.winfo_manager() == ""
 
 
 def test_navigation_validates_current_step(app, tmp_path, game, monkeypatch):

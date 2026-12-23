@@ -1,26 +1,28 @@
 # PackIt
 
-PackIt is a small Python GUI that makes a Windows game installer. It compresses
-your game with the bundled copy of FreeArc, then compiles a wizard-style installer
-with Inno Setup. Add a logo, side art, a brand color, MP3 or WAV music, a license
-page and shortcuts.
+PackIt is a Python desktop app that builds a Windows game installer. It
+compresses your game with the bundled copy of FreeArc, then compiles the
+installer with Inno Setup. You can add an installer icon, side art, a header
+logo, a brand color, background music, a license page and shortcuts.
 
-We compress, no mess: PackIt only reads your game folder. All build files go to
-one temporary folder that is removed after every build, including failed and
-cancelled builds.
+PackIt only reads your game folder. It writes build files to one temporary
+folder and removes that folder after every build, including failed and cancelled
+builds.
 
 ![PackIt Game step](docs/screenshots/step1.png)
 
 ## What you need
 
-- Windows 10 or 11 for the finished installer. The PackIt GUI is plain Tkinter
+- Windows 10 or 11 for the finished installer. The PackIt window uses Tkinter
   and also starts on Linux for development.
 - Python 3.10 or newer with Tkinter (the standard python.org Windows installer
   includes it).
 - Inno Setup 6.2 or newer. Tested with Inno Setup 6.2.2 and 6.7.4. PackIt looks
-  for `ISCC.exe` in the usual places and has a **Locate ISCC.exe...** button on
-  the Build step.
-- FreeArc: already included in `vendor/freearc/`. No extra download is needed.
+  for `ISCC.exe`, and the Build step has a **Locate ISCC.exe...** button.
+- FreeArc is already included in `vendor/freearc/`.
+- Audio conversion uses PyAV, which includes FFmpeg and an MP3 encoder. It is
+  installed from `requirements.txt` and included in the Windows exe, so you do
+  not need a separate FFmpeg install.
 
 ## Run PackIt
 
@@ -33,15 +35,15 @@ On Windows you can also double-click `app.pyw`. Keep `vendor/` next to the app.
 
 ## Windows executable
 
-The GitHub Actions workflow at `.github/workflows/windows-exe.yml` runs the tests
+The GitHub Actions workflow in `.github/workflows/windows-exe.yml` runs the tests
 on Linux, then builds a single-file `PackIt.exe` on Windows with PyInstaller.
 The exe includes Python, Tk, Pillow and the bundled FreeArc files. The workflow
-runs on every push and pull request, and you can start it by hand from the
-Actions tab.
+runs on every push and pull request. You can also start it from the Actions tab.
 
 To publish an alpha prerelease, push a tag such as `v1.0.0-alpha.1`. The workflow
 builds the exe and attaches `PackIt-v1.0.0-alpha.1-windows-x64.exe` to a GitHub
-prerelease with [docs/release-notes-alpha.md](docs/release-notes-alpha.md).
+prerelease. The workflow uses
+[docs/release-notes-alpha.md](docs/release-notes-alpha.md) as the release notes.
 
 To build the same exe on a Windows PC:
 
@@ -57,26 +59,29 @@ PC where you build installers.
 
 ## The five steps
 
-The wizard uses a light Material Design 3 theme with semantic color and type
-tokens, a compact navigation rail, filled text fields, list rows and tonal
-surfaces. Every control works from the keyboard and shows a focus ring. Text
-field height, padding and helper placement come from font metrics, so fields
-keep their layout at higher display scaling.
+The wizard uses a light Material Design 3 theme with a navigation rail, filled
+text fields and list rows. You can use every control from the keyboard, and the
+focused control shows a focus ring. Text field height, padding and helper
+placement scale with the font, so fields keep their layout at higher display
+scaling.
 
-1. **Game** - choose the game folder, the game `.exe` inside it, title, version,
-   publisher, install folder name and where to save the installer.
-2. **Compression** - pick Fast (`-m3`), Balanced (`-m5`) or Maximum (`-m7`).
-   Every level makes one solid archive. You can also verify the archive with
-   FreeArc before compiling.
-3. **Artwork** - add an installer icon, tall wizard side art, a small header
-   logo, brand color and a `.txt` or `.rtf` license file. Add optional MP3 or
-   WAV music with loop, autostart and volume settings. The preview shows the
+1. On the Game step, choose the game folder and the `.exe` inside it. Add the
+   title, version, publisher, install folder name and where to save the
+   installer.
+2. On the Compression step, pick Fast (`-m3`), Balanced (`-m5`) or Maximum
+   (`-m7`). Each level makes one solid archive. You can also verify the archive
+   with FreeArc before you compile.
+3. On the Artwork step, add an installer icon, tall wizard side art, a small
+   header logo, brand color and a `.txt` or `.rtf` license file. You can add
+   music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format. PackIt converts
+   it to MP3 and lets you set loop, autostart and volume. The preview shows the
    Welcome page.
-4. **Shortcuts** - Start Menu shortcut, desktop shortcut and "launch after
-   install". Players get a license page only when a license file is added.
-5. **Build** - review the summary and click **Build installer**. PackIt shows the
-   stage, percentage and the FreeArc and Inno Setup log. You can cancel at any
-   time. When it finishes, click **Open output folder**.
+4. On the Shortcuts step, choose the Start Menu shortcut, desktop shortcut and
+   launch after install options. Players see a license page only when you add a
+   license file.
+5. On the Build step, review the summary and click **Build installer**. PackIt
+   shows the stage, percentage, and the FreeArc and Inno Setup logs. You can
+   cancel at any time. When the build finishes, click **Open output folder**.
 
 Save and open your settings as a small `.packit.json` project file from the top
 bar (or with `Ctrl+S` and `Ctrl+O`).
@@ -87,11 +92,11 @@ bar (or with `Ctrl+S` and `Ctrl+O`).
 
 - Installs the game into `Program Files\<Install folder name>` by default.
   Players can choose another folder.
-- Shows a FreeArc extraction progress page with its own Cancel support, and
+- Shows a FreeArc extraction progress page with a Cancel button. The installer
   removes partly extracted files when extraction is cancelled or fails.
-- Plays the selected music on the Welcome page with a "Play music during setup"
-  checkbox. Music uses the Windows MCI player (`mciSendStringW`). A music problem
-  never stops the install.
+- Plays the selected music on the Welcome page. The "Play music during setup"
+  checkbox controls it. Playback uses the Windows MCI player (`mciSendStringW`).
+  If the music cannot play, the install continues.
 - Creates the shortcuts you selected and offers to run the game at the end.
 - Uninstalling removes the game's install folder.
 - Silent installs (`/VERYSILENT`) skip music and the final launch option.
@@ -120,10 +125,15 @@ tests/           tests for the core pieces, theme contrast and the GUI flow
 app.pyw          double-click launcher
 ```
 
-The payload is stored once as one solid FreeArc archive. The setup program uses
+PackIt stores the payload as one solid FreeArc archive. The setup program uses
 FreeArc's `unarc.dll` with Inno Setup's `CreateCallback` support, so players do
-not need FreeArc installed. Wizard images are saved as 24-bit BMP, which works in
-every Inno Setup 6.x release.
+not need FreeArc installed. PackIt saves wizard images as 24-bit BMP so Inno
+Setup 6.x can read them.
+
+PackIt converts non-MP3 music to stereo MP3 at 44.1 kHz and 192 kbps constant bit
+rate with PyAV. Constant bit rate avoids seek and duration problems that some
+Windows MCI devices have with VBR files. The installer plays that MP3 through
+Windows MCI, so players do not need extra audio codecs.
 
 FreeArc is distributed under GPLv2; see `vendor/freearc/LICENSE.txt` and
 `vendor/freearc/GPL-2.0.txt`. PackIt itself is GPLv3 (see `LICENSE`).
@@ -135,7 +145,7 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-GUI tests need Tkinter and a display. They are skipped when Tkinter or a display
-is not available. Theme tests check the text and control color pairs against
-WCAG AA contrast. The core build tests use small fake FreeArc and ISCC programs,
-so they run on Linux without Wine or Inno Setup.
+GUI tests need Tkinter and a display, and they skip when either is missing. The
+theme tests check the text and control color pairs against WCAG AA contrast. The
+build tests use small fake FreeArc and ISCC programs, so they run on Linux
+without Wine or Inno Setup.
