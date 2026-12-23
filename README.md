@@ -13,11 +13,10 @@ builds.
 
 ## What you need
 
-- Windows 10 or 11 to build the finished game installer. The PackIt window also
-  opens on Linux and macOS, but the FreeArc helper and Inno Setup compiler are
-  Windows programs.
-- Python 3.10 or newer with Tkinter (the standard python.org Windows and macOS
-  installers include it; on Linux install `python3-tk`).
+- Windows 10 or 11. PackIt builds Windows game installers, and the Windows app
+  includes the FreeArc helper and the Inno Setup compiler.
+- Python 3.10 or newer with Tkinter (the standard python.org Windows installer
+  includes it).
 - Inno Setup 6.2 or newer. The Windows app includes Inno Setup 6.7.4, so you
   do not need a separate install. Use **Locate ISCC.exe...** on the Build step
   to pick a newer copy.
@@ -37,22 +36,19 @@ On Windows you can also double-click `app.pyw`. Keep `vendor/` next to the app.
 
 ## Builds and releases
 
-The GitHub Actions workflow in `.github/workflows/build-apps.yml` runs the tests
-on Linux, then builds app packages on each system with PyInstaller:
+The GitHub Actions workflow in `.github/workflows/windows-exe.yml` runs the tests
+on Linux, then builds the Windows app with PyInstaller:
 
 - Windows: a portable `PackIt.exe` and an Inno Setup installer that adds Start
   Menu and optional desktop shortcuts.
-- Linux: an x86_64 AppImage with the PyInstaller bundle and bundled FreeArc
-  files.
-- macOS: a `.app` bundle inside a disk image for the runner CPU architecture.
 
-The packages include Python, Tk, Pillow, PyAV and the bundled FreeArc files. The
-Windows packages also include the Inno Setup compiler. The workflow runs on
-every push and pull request. You can also start it from the Actions tab.
+The Windows packages include Python, Tk, Pillow, PyAV, the bundled FreeArc files
+and the Inno Setup compiler. The workflow runs on every push and pull request.
+You can also start it from the Actions tab.
 
 To publish an alpha prerelease, push a tag such as `v1.0.0-alpha.1`. The release
-job uploads a Windows setup exe, a Windows portable exe, a Linux AppImage and a
-macOS disk image to one GitHub prerelease. The workflow uses
+job uploads the Windows setup exe and the Windows portable exe to a GitHub
+prerelease. The workflow uses
 [docs/release-notes-alpha.md](docs/release-notes-alpha.md) as the release notes.
 
 To build the same exe on a Windows PC:
@@ -68,8 +64,7 @@ pyinstaller --noconfirm --clean --onefile --windowed --name PackIt `
 
 The Windows exe includes the Inno Setup compiler from `vendor/inno/`. PackIt
 uses that copy first. To use a newer Inno Setup, install it and pick its
-`ISCC.exe` with **Locate ISCC.exe...** on the Build step. The Linux and macOS
-packages do not include Inno Setup.
+`ISCC.exe` with **Locate ISCC.exe...** on the Build step.
 
 ## The five steps
 

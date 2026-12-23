@@ -1,4 +1,4 @@
-"""Create app icons for the Windows, Linux and macOS builds."""
+"""Create the app icon."""
 
 from __future__ import annotations
 
