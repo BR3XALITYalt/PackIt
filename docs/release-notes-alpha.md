@@ -1,14 +1,14 @@
-# PackIt 1.0.0 alpha 1
+# PackIt 1.0.0 alpha
 
-This is the first alpha build of PackIt, a desktop maker for compressed Windows
-game installers. It is for testing. Keep your project files and test each
-installer before you share it.
+This is an alpha build of PackIt, a desktop maker for compressed Windows game
+installers. It is for testing. Keep your project files and test each installer
+before you share it.
 
 ## Download
 
-The attached `PackIt-v1.0.0-alpha.1-windows-x64.exe` is a single-file Windows
-app for 64-bit Windows 10 and 11. It includes Python, Tk, Pillow and the bundled
-FreeArc files. You do not need to install Python or FreeArc.
+The attached Windows x64 executable is a single-file Windows app for 64-bit
+Windows 10 and 11. It includes Python, Tk, Pillow, PyAV and the bundled FreeArc
+files. You do not need to install Python, FreeArc or FFmpeg.
 
 ## What it does
 
