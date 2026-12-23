@@ -6,9 +6,19 @@ before you share it.
 
 ## Download
 
-The attached Windows x64 executable is a single-file Windows app for 64-bit
-Windows 10 and 11. It includes Python, Tk, Pillow, PyAV and the bundled FreeArc
-files. You do not need to install Python, FreeArc or FFmpeg.
+- **Windows installer** (`*-windows-x64-setup.exe`): installs PackIt for the
+  current user and adds a Start Menu shortcut and an optional desktop shortcut.
+  This is the best choice for 64-bit Windows 10 and 11.
+- **Windows portable exe** (`*-windows-x64.exe`): a single-file app that runs
+  from any folder.
+- **Linux AppImage** (`*-linux-x64.AppImage`): make it executable and run it. If
+  FUSE is missing, run it with `--appimage-extract-and-run`.
+- **macOS disk image** (`*-macos-*.dmg`): open it and drag PackIt to
+  Applications. Pick the file that matches your Mac architecture (`arm64` for
+  Apple Silicon).
+
+All packages include Python, Tk, Pillow, PyAV and the bundled FreeArc files. You
+do not need to install Python, FreeArc or FFmpeg.
 
 ## What it does
 
@@ -39,9 +49,13 @@ the app.
 - At high display scaling, some fixed-size parts of the window, such as the
   navigation rail and the preview mockup, may clip. Text fields scale from font
   metrics.
-- This alpha has not been tested on a physical Windows PC. The Windows build is
-  produced by GitHub Actions on a hosted Windows runner, and the automated test
-  suite runs on Linux.
+- The Linux AppImage and macOS app are not signed. The macOS app may need a
+  right-click and **Open** the first time. The Linux and macOS builds open the
+  PackIt window, but building a game installer still needs Windows, FreeArc and
+  Inno Setup.
+- This alpha has not been tested on a physical Windows, Linux or macOS desktop.
+  The workflow builds each package on a GitHub-hosted runner, and the automated
+  test suite runs on Linux only.
 
 ## Checksums and source
 

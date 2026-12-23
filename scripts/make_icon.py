@@ -1,4 +1,4 @@
-"""Create the Windows icon used by the PyInstaller build."""
+"""Create app icons for the Windows, Linux and macOS builds."""
 
 from __future__ import annotations
 
@@ -21,7 +21,15 @@ def main() -> None:
     value = COLORS.primary.lstrip("#")
     rgb = tuple(int(value[i:i + 2], 16) for i in (0, 2, 4))
     image = make_default_icon(rgb).convert("RGBA")
-    image.save(target, format="ICO", sizes=ICON_SIZES)
+    suffix = target.suffix.lower()
+    if suffix == ".ico":
+        image.save(target, format="ICO", sizes=ICON_SIZES)
+    elif suffix == ".icns":
+        image.save(target, format="ICNS")
+    elif suffix == ".png":
+        image.save(target, format="PNG")
+    else:
+        raise SystemExit("Use .ico, .icns or .png for the icon path.")
     print(f"Wrote {target} ({target.stat().st_size} bytes)")
 
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PackIt
+Comment=Build compressed Windows game installers
+Exec=packit
+Icon=packit
+Terminal=false
+Categories=Utility;
+StartupWMClass=PackIt
