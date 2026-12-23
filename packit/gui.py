@@ -1,0 +1,1533 @@
+"""Tkinter wizard for PackIt: compress a game, brand it, build an installer.
+
+The interface uses a light Material Design 3 theme with semantic color and
+type tokens from packit.theme. Navigation is a compact navigation rail, each
+step lives directly on the surface, and controls are custom M3 canvases.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
+from typing import Callable
+
+from PIL import Image, ImageTk
+
+from . import APP_NAME, __version__
+from .builder import BuildCancelled, BuildError, BuildEvent, BuildResult, build_installer, format_bytes
+from .discovery import find_bundled_tools, find_iscc
+from .icons import draw_step_icon
+from .images import AssetError, check_image_file, load_preview, make_default_icon
+from .models import (
+    DEFAULT_ACCENT,
+    HEX_COLOR_RE,
+    PRESET_COLORS,
+    CompressionLevel,
+    InstallerConfig,
+    sanitize_file_name,
+)
+from .theme import COLORS, SPACE, TYPE_SCALE, blend
+from .widgets import (
+    M3Button,
+    M3Check,
+    M3ProgressBar,
+    M3RadioRow,
+    M3Switch,
+    M3Swatch,
+    M3TextField,
+    StatusMark,
+    parent_bg,
+    round_rect,
+)
+
+STEP_NAMES = ["Game", "Compression", "Artwork", "Shortcuts", "Build"]
+STEP_KEYS = ["game", "compression", "artwork", "shortcuts", "build"]
+STEP_HEADINGS = [
+    ("Game details", "Choose the folder to compress and the details players see during setup."),
+    ("Compression", "Pick how hard FreeArc works. Every level builds one solid archive."),
+    ("Branding and music", "Add artwork, a brand color, a license page and optional background music."),
+    ("Shortcuts", "Choose what setup adds after it extracts the game."),
+    ("Build installer", "Review the summary, then compress with FreeArc and compile with Inno Setup."),
+]
+RAIL_WIDTH = 132
+
+
+def _derive_folder_name(title: str) -> str:
+    return sanitize_file_name(title, "")
+
+
+class WizardApp:
+    """The whole GUI. One instance lives for one root window."""
+
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.current = 0
+        self.project_path: Path | None = None
+        self.building = False
+        self.closing = False
+        self.destroyed = False
+        self.cancel_event: threading.Event | None = None
+        self.queue: queue.Queue[BuildEvent] = queue.Queue()
+        self.build_result: BuildResult | None = None
+        self.build_state = "idle"
+        self._loading = False
+        self._folder_touched = False
+        self._installer_touched = False
+        self._preview_after_id: str | None = None
+        self._poll_id: str | None = None
+        self._preview_side_photo: ImageTk.PhotoImage | None = None
+        self._preview_small_photo: ImageTk.PhotoImage | None = None
+        self._window_icon_photo: ImageTk.PhotoImage | None = None
+        self._rail_logo_photo: ImageTk.PhotoImage | None = None
+        self._rail_photos: list[ImageTk.PhotoImage] = []
+        self.rail_items: list[dict[str, object]] = []
+
+        self._setup_fonts()
+        self._setup_window()
+        self._create_vars()
+        self._build_layout()
+        self._bind_traces()
+        self._apply_config(InstallerConfig(output_dir=str(Path.home() / "PackIt Output")))
+        self._show_step(0)
+
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.bind("<Control-s>", lambda _e: self._on_save_project())
+        self.root.bind("<Control-o>", lambda _e: self._on_open_project())
+        self._poll_id = self.root.after(60, self._poll_build_queue)
+
+    # ------------------------------------------------------------------ setup
+
+    def _setup_fonts(self) -> None:
+        families = set(tkfont.families(self.root))
+        self.family = next(
+            (
+                name for name in (
+                    "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", "Ubuntu",
+                    "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica", "Arial",
+                ) if name in families
+            ),
+            tkfont.nametofont("TkDefaultFont").actual("family"),
+        )
+        self.mono_family = next(
+            (
+                name for name in (
+                    "Cascadia Mono", "Consolas", "Source Code Pro", "DejaVu Sans Mono",
+                    "Liberation Mono", "Courier New",
+                ) if name in families
+            ),
+            tkfont.nametofont("TkFixedFont").actual("family"),
+        )
+
+    def _font(self, role: str) -> tuple[str, int, str]:
+        size, weight = TYPE_SCALE[role]
+        return (self.family, size, weight)
+
+    def _setup_window(self) -> None:
+        root = self.root
+        root.title(f"{APP_NAME} - Installer Maker")
+        root.configure(bg=COLORS.surface)
+        root.geometry("1180x800")
+        root.minsize(1040, 740)
+
+        primary_rgb = tuple(int(COLORS.primary[i:i + 2], 16) for i in (1, 3, 5))
+        try:
+            icon = make_default_icon(primary_rgb).resize((64, 64), Image.LANCZOS)
+            self._window_icon_photo = ImageTk.PhotoImage(icon)
+            root.iconphoto(True, self._window_icon_photo)
+        except Exception:
+            pass
+
+        style = ttk.Style(root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure(
+            "M3.Horizontal.TScale",
+            troughcolor=COLORS.surface_container_highest,
+            background=COLORS.primary,
+            bordercolor=COLORS.surface_container_highest,
+            lightcolor=COLORS.primary,
+            darkcolor=COLORS.primary,
+            sliderrelief="flat",
+            sliderlength=18,
+            gripcount=0,
+        )
+        style.map(
+            "M3.Horizontal.TScale",
+            background=[("active", blend(COLORS.primary, COLORS.on_primary, 0.08))],
+            troughcolor=[("active", COLORS.surface_container_highest)],
+        )
+        style.configure(
+            "M3.Vertical.TScrollbar",
+            troughcolor=COLORS.surface,
+            background=COLORS.outline_variant,
+            bordercolor=COLORS.surface,
+            lightcolor=COLORS.outline_variant,
+            darkcolor=COLORS.outline_variant,
+            arrowcolor=COLORS.on_surface_variant,
+            gripcount=0,
+            arrowsize=11,
+        )
+
+    def _create_vars(self) -> None:
+        self.vars: dict[str, tk.StringVar] = {
+            "game_dir": tk.StringVar(),
+            "game_exe": tk.StringVar(),
+            "game_name": tk.StringVar(),
+            "version": tk.StringVar(value="1.0.0"),
+            "publisher": tk.StringVar(),
+            "install_folder": tk.StringVar(),
+            "installer_name": tk.StringVar(),
+            "output_dir": tk.StringVar(),
+            "compression": tk.StringVar(value=CompressionLevel.BALANCED.value),
+            "brand_color": tk.StringVar(value=DEFAULT_ACCENT),
+            "icon_file": tk.StringVar(),
+            "wizard_image": tk.StringVar(),
+            "small_image": tk.StringVar(),
+            "license_file": tk.StringVar(),
+            "music_file": tk.StringVar(),
+            "iscc_path": tk.StringVar(),
+        }
+        self.bools: dict[str, tk.BooleanVar] = {
+            "verify_archive": tk.BooleanVar(value=True),
+            "music_loop": tk.BooleanVar(value=True),
+            "music_autostart": tk.BooleanVar(value=True),
+            "start_menu_shortcut": tk.BooleanVar(value=True),
+            "desktop_shortcut": tk.BooleanVar(value=False),
+            "launch_after_install": tk.BooleanVar(value=True),
+        }
+        self.volume_var = tk.DoubleVar(value=40.0)
+        self.volume_label_var = tk.StringVar(value="40%")
+        self.stage_var = tk.StringVar(value="Ready to build.")
+        self.percent_var = tk.StringVar(value="0%")
+        self.installer_preview_var = tk.StringVar()
+        self.music_summary_var = tk.StringVar()
+        self.iscc_status_var = tk.StringVar()
+        self.arc_status_var = tk.StringVar()
+        self.sidebar_iscc_var = tk.StringVar()
+        self.sidebar_arc_var = tk.StringVar()
+        self.summary_vars: dict[str, tk.StringVar] = {}
+
+    # ------------------------------------------------------------------ helpers
+
+    def _label(self, parent: tk.Misc, text: str = "", role: str = "body_medium", *,
+               fg: str | None = None, bg: str | None = None, **kw) -> tk.Label:
+        if bg is None:
+            bg = parent_bg(parent)
+        font = kw.pop("font", self._font(role))
+        return tk.Label(parent, text=text, font=font, fg=fg or COLORS.on_surface,
+                        bg=bg, **kw)
+
+    def _button(self, parent: tk.Misc, text: str, command: Callable[[], None], *,
+                kind: str = "filled", compact: bool = False,
+                parent_bg_color: str | None = None) -> M3Button:
+        return M3Button(
+            parent, text, command, kind=kind, compact=compact,
+            parent_bg_color=parent_bg_color or parent_bg(parent),
+            font=self._font("label_medium" if compact else "label_large"),
+        )
+
+    @staticmethod
+    def _set_enabled(button: M3Button, enabled: bool) -> None:
+        button.set_enabled(enabled)
+
+    def _field(self, parent: tk.Misc, label: str, var: tk.StringVar, *,
+               helper: str = "", dense: bool = False) -> M3TextField:
+        return M3TextField(
+            parent, label, var, helper=helper, dense=dense,
+            font=self._font("body_large"),
+            label_font=self._font("label_small"), helper_font=self._font("body_small"),
+        )
+
+    # ------------------------------------------------------------------ layout
+
+    def _build_layout(self) -> None:
+        self._build_rail()
+        self.main = tk.Frame(self.root, bg=COLORS.surface)
+        self.main.pack(side="left", fill="both", expand=True)
+        self._build_topbar()
+        self.content = tk.Frame(self.main, bg=COLORS.surface)
+        self.content.pack(side="top", fill="both", expand=True, padx=SPACE["xxl"], pady=(6, 0))
+        self.pages = [tk.Frame(self.content, bg=COLORS.surface) for _ in STEP_NAMES]
+        self._build_game_page(self.pages[0])
+        self._build_compression_page(self.pages[1])
+        self._build_branding_page(self.pages[2])
+        self._build_shortcuts_page(self.pages[3])
+        self._build_build_page(self.pages[4])
+        # Built after the pages so Tab order runs top bar, page controls, footer.
+        self._build_footer()
+
+    def _build_rail(self) -> None:
+        rail_bg = COLORS.surface_container_low
+        rail = tk.Frame(self.root, bg=rail_bg, width=RAIL_WIDTH)
+        rail.pack(side="left", fill="y")
+        rail.pack_propagate(False)
+        self.rail = rail
+
+        brand = tk.Frame(rail, bg=rail_bg)
+        brand.pack(fill="x", padx=14, pady=(22, 16))
+        logo: tk.Label | tk.Canvas
+        primary_rgb = tuple(int(COLORS.primary[i:i + 2], 16) for i in (1, 3, 5))
+        try:
+            icon = make_default_icon(primary_rgb).resize((34, 34), Image.LANCZOS)
+            self._rail_logo_photo = ImageTk.PhotoImage(icon)
+            logo = tk.Label(brand, image=self._rail_logo_photo, bg=rail_bg, bd=0)
+            logo.pack(side="left")
+        except Exception:
+            logo = tk.Canvas(brand, width=34, height=34, bg=rail_bg, highlightthickness=0)
+            logo.pack(side="left")
+            round_rect(logo, 1, 1, 33, 33, 9, fill=COLORS.primary, outline="")
+        self._label(brand, "PackIt", "title_large", bg=rail_bg).pack(side="left", padx=(7, 0))
+
+        destinations = tk.Frame(rail, bg=rail_bg)
+        destinations.pack(fill="x", padx=6, pady=(4, 0))
+        active_font = self._font("label_medium")
+        idle_font = (self.family, TYPE_SCALE["label_medium"][0], "normal")
+        for index, (name, key) in enumerate(zip(STEP_NAMES, STEP_KEYS)):
+            canvas = tk.Canvas(destinations, width=120, height=66, bg=rail_bg,
+                               highlightthickness=0, bd=0, takefocus=1, cursor="hand2")
+            canvas.pack(pady=3)
+            indicator = round_rect(canvas, 24, 4, 96, 36, 16, fill=rail_bg, outline="")
+            inactive_photo = ImageTk.PhotoImage(draw_step_icon(key, COLORS.on_surface_variant, 24))
+            active_photo = ImageTk.PhotoImage(draw_step_icon(key, COLORS.primary, 24))
+            self._rail_photos.extend((inactive_photo, active_photo))
+            icon_item = canvas.create_image(60, 20, image=inactive_photo, anchor="center")
+            label_item = canvas.create_text(60, 53, text=name, font=idle_font,
+                                            fill=COLORS.on_surface_variant, anchor="center")
+            focus_item = round_rect(canvas, 8, 1, 112, 65, 18,
+                                    fill="", outline=COLORS.primary, width=2, state="hidden")
+            canvas.tag_raise(focus_item)
+            canvas.bind("<Button-1>", lambda _e, i=index, c=canvas: self._activate_rail(i, c))
+            canvas.bind("<Return>", lambda _e, i=index, c=canvas: self._activate_rail_key(i, c))
+            canvas.bind("<space>", lambda _e, i=index, c=canvas: self._activate_rail_key(i, c))
+            canvas.bind("<FocusIn>", lambda _e, item=focus_item, c=canvas: c.itemconfigure(item, state="normal"))
+            canvas.bind("<FocusOut>", lambda _e, item=focus_item, c=canvas: c.itemconfigure(item, state="hidden"))
+            self.rail_items.append({
+                "canvas": canvas, "indicator": indicator, "icon": icon_item, "label": label_item,
+                "active_photo": active_photo, "inactive_photo": inactive_photo,
+                "active_font": active_font, "idle_font": idle_font,
+            })
+
+        bottom = tk.Frame(rail, bg=rail_bg)
+        bottom.pack(side="bottom", fill="x", padx=12, pady=(0, 16))
+        status_rows = []
+        for key, var in (("iscc", self.sidebar_iscc_var), ("arc", self.sidebar_arc_var)):
+            row = tk.Frame(bottom, bg=rail_bg)
+            row.pack(fill="x", pady=(0, 8))
+            mark = StatusMark(row, size=16, state="neutral", bg_color=rail_bg)
+            mark.pack(side="left", anchor="n", pady=(1, 0))
+            lbl = tk.Label(row, textvariable=var, font=self._font("label_small"),
+                           fg=COLORS.on_surface_variant, bg=rail_bg, justify="left",
+                           anchor="w", wraplength=82)
+            lbl.pack(side="left", fill="x", expand=True, padx=(6, 0))
+            status_rows.append((key, mark, lbl))
+        self._rail_marks = {key: mark for key, mark, _lbl in status_rows}
+        self._rail_status_labels = {key: lbl for key, _mark, lbl in status_rows}
+        self._label(bottom, f"PackIt {__version__}  GPLv3", "label_small",
+                    fg=COLORS.on_surface_variant, bg=rail_bg, anchor="w").pack(fill="x", pady=(4, 0))
+
+    def _activate_rail(self, index: int, canvas: tk.Canvas) -> None:
+        canvas.focus_set()
+        self._on_step_click(index)
+
+    def _activate_rail_key(self, index: int, canvas: tk.Canvas) -> str:
+        self._on_step_click(index)
+        return "break"
+
+    def _refresh_rail(self) -> None:
+        rail_bg = COLORS.surface_container_low
+        for index, item in enumerate(self.rail_items):
+            active = index == self.current
+            canvas = item["canvas"]
+            assert isinstance(canvas, tk.Canvas)
+            canvas.itemconfigure(item["indicator"], fill=COLORS.secondary_container if active else rail_bg)
+            canvas.itemconfigure(item["icon"], image=item["active_photo"] if active else item["inactive_photo"])
+            canvas.itemconfigure(
+                item["label"],
+                fill=COLORS.on_surface if active else COLORS.on_surface_variant,
+                font=item["active_font"] if active else item["idle_font"],
+            )
+
+    def _build_topbar(self) -> None:
+        top = tk.Frame(self.main, bg=COLORS.surface)
+        top.pack(fill="x", padx=SPACE["xxl"], pady=(20, 6))
+        titles = tk.Frame(top, bg=COLORS.surface)
+        titles.pack(side="left", fill="x", expand=True)
+        self.heading_lbl = self._label(titles, "", "headline", anchor="w", justify="left")
+        self.heading_lbl.pack(fill="x")
+        self.subheading_lbl = self._label(titles, "", "body_medium", fg=COLORS.on_surface_variant,
+                                          anchor="w", justify="left", wraplength=700)
+        self.subheading_lbl.pack(fill="x", pady=(1, 0))
+
+        actions = tk.Frame(top, bg=COLORS.surface)
+        actions.pack(side="right", anchor="n")
+        self.open_btn = self._button(actions, "Open project", self._on_open_project, kind="text", compact=True)
+        self.open_btn.pack(side="left")
+        self.save_btn = self._button(actions, "Save project", self._on_save_project, kind="text", compact=True)
+        self.save_btn.pack(side="left", padx=(2, 0))
+
+    def _build_footer(self) -> None:
+        footer = tk.Frame(self.main, bg=COLORS.surface)
+        footer.pack(side="bottom", fill="x", padx=SPACE["xxl"], pady=(8, 16), before=self.content)
+        self.step_lbl = self._label(footer, "", "label_medium", fg=COLORS.on_surface_variant)
+        self.step_lbl.pack(side="left")
+        self.next_btn = self._button(footer, "Next", self._next, kind="filled")
+        self.next_btn.pack(side="right")
+        self.back_btn = self._button(footer, "Back", self._back, kind="outlined")
+        self.back_btn.pack(side="right", padx=(0, 8))
+
+    # ------------------------------------------------------------------ page 0: game
+
+    def _form_field(self, parent: tk.Frame, row: int, col: int, label: str, var: tk.StringVar, *,
+                    helper: str = "", colspan: int = 1, browse_cmd: Callable[[], None] | None = None,
+                    on_type: Callable[[], None] | None = None) -> M3TextField:
+        wrap = tk.Frame(parent, bg=COLORS.surface)
+        padx = (0, 14) if (col == 0 and colspan == 1) else (0, 0)
+        wrap.grid(row=row, column=col, columnspan=colspan, sticky="ew", padx=padx, pady=(0, 12))
+        line = tk.Frame(wrap, bg=COLORS.surface)
+        line.pack(fill="x")
+        field = self._field(line, label, var, helper=helper)
+        field.pack(side="left", fill="x", expand=True)
+        if browse_cmd is not None:
+            browse = self._button(line, "Browse...", browse_cmd, kind="tonal", compact=True)
+            browse.pack(side="left", anchor="n", padx=(8, 0), pady=(6, 0))
+        if on_type is not None:
+            field.entry.bind("<KeyRelease>", lambda _e: on_type())
+        return field
+
+    def _build_game_page(self, page: tk.Frame) -> None:
+        form = tk.Frame(page, bg=COLORS.surface)
+        form.pack(fill="x")
+        form.columnconfigure(0, weight=1, uniform="game")
+        form.columnconfigure(1, weight=1, uniform="game")
+
+        self._form_field(
+            form, 0, 0, "Game folder", self.vars["game_dir"],
+            helper="Everything inside is compressed. PackIt never edits this folder.",
+            browse_cmd=self._choose_game_dir, colspan=2,
+        )
+        self._form_field(
+            form, 1, 0, "Game executable", self.vars["game_exe"],
+            helper="Relative to the game folder, for example bin\\game.exe.",
+            browse_cmd=self._choose_game_exe, colspan=2,
+        )
+        self._form_field(form, 2, 0, "Game title", self.vars["game_name"],
+                         helper="Shown in the installer and shortcuts.")
+        self._form_field(form, 2, 1, "Version", self.vars["version"],
+                         helper="For example 1.0.0 or 2.3.4-beta.")
+        self._form_field(form, 3, 0, "Publisher", self.vars["publisher"],
+                         helper="Optional. Defaults to the game title.")
+        self._form_field(form, 3, 1, "Install folder name", self.vars["install_folder"],
+                         helper="Folder name under Program Files.", on_type=self._mark_folder_touched)
+        self._form_field(form, 4, 0, "Installer file name", self.vars["installer_name"],
+                         helper="Saved as <name>.exe. The .exe ending is optional.",
+                         on_type=self._mark_installer_touched)
+        self._form_field(form, 4, 1, "Output folder", self.vars["output_dir"],
+                         helper="Where the finished installer is saved.",
+                         browse_cmd=self._choose_output_dir)
+
+        panel = tk.Frame(page, bg=COLORS.surface_container_low)
+        panel.pack(fill="x", pady=(2, 0))
+        body = tk.Frame(panel, bg=COLORS.surface_container_low)
+        body.pack(fill="x", padx=SPACE["lg"], pady=SPACE["md"])
+        self._label(body, "Installer file", "label_medium", fg=COLORS.primary,
+                    bg=COLORS.surface_container_low).pack(anchor="w")
+        self._label(body, textvariable=self.installer_preview_var, role="body_large",
+                    bg=COLORS.surface_container_low, justify="left", anchor="w",
+                    wraplength=900, font=(self.family, TYPE_SCALE["body_large"][0], "bold")).pack(anchor="w", pady=(1, 2))
+        self._label(
+            body,
+            "The game folder is only read. PackIt builds in a temporary folder and removes it after every build.",
+            "body_small", fg=COLORS.on_surface_variant, bg=COLORS.surface_container_low,
+            justify="left", anchor="w", wraplength=900,
+        ).pack(anchor="w")
+
+    def _mark_folder_touched(self) -> None:
+        self._folder_touched = True
+
+    def _mark_installer_touched(self) -> None:
+        self._installer_touched = True
+
+    def _choose_game_dir(self) -> None:
+        current = self.vars["game_dir"].get().strip()
+        initial = current if current and Path(current).expanduser().is_dir() else str(Path.home())
+        folder = filedialog.askdirectory(parent=self.root, title="Choose your game folder", initialdir=initial, mustexist=True)
+        if not folder:
+            return
+        chosen = Path(folder)
+        self.vars["game_dir"].set(str(chosen))
+        game_exe = self.vars["game_exe"].get().strip()
+        if not game_exe or not (chosen / Path(game_exe.replace("\\", "/"))).is_file():
+            self.vars["game_exe"].set(self._guess_game_exe(chosen))
+
+    @staticmethod
+    def _guess_game_exe(folder: Path) -> str:
+        try:
+            exes = [item for item in folder.iterdir() if item.is_file() and item.suffix.lower() == ".exe"]
+        except OSError:
+            return ""
+        if not exes:
+            return ""
+        noisy = ("unins", "setup", "install", "crash", "redist", "vcredist", "dxsetup", "uninstall")
+
+        def score(item: Path) -> tuple[bool, int, str]:
+            lower = item.stem.lower()
+            return (any(word in lower for word in noisy), len(lower), lower)
+
+        return min(exes, key=score).name
+
+    def _choose_game_exe(self) -> None:
+        game_dir_text = self.vars["game_dir"].get().strip()
+        game_dir = Path(game_dir_text).expanduser() if game_dir_text else None
+        if game_dir is None or not game_dir.is_dir():
+            messagebox.showwarning("Choose the game folder first", "Choose the game folder before you choose the game executable.", parent=self.root)
+            return
+        chosen = filedialog.askopenfilename(
+            parent=self.root, title="Choose the game executable", initialdir=str(game_dir),
+            filetypes=[("Programs", "*.exe"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        try:
+            relative = Path(chosen).resolve().relative_to(game_dir.resolve())
+        except (ValueError, OSError):
+            messagebox.showwarning(
+                "Inside the game folder",
+                "Choose an .exe that is inside the game folder. PackIt compresses only that folder.",
+                parent=self.root,
+            )
+            return
+        self.vars["game_exe"].set(str(relative).replace("/", "\\"))
+
+    def _choose_output_dir(self) -> None:
+        current = self.vars["output_dir"].get().strip()
+        initial = current if current and Path(current).expanduser().is_dir() else str(Path.home())
+        folder = filedialog.askdirectory(parent=self.root, title="Choose the output folder", initialdir=initial, mustexist=False)
+        if not folder:
+            return
+        candidate = Path(folder).expanduser()
+        game_dir_text = self.vars["game_dir"].get().strip()
+        if game_dir_text and Path(game_dir_text).expanduser().is_dir():
+            try:
+                candidate.resolve().relative_to(Path(game_dir_text).expanduser().resolve())
+                inside = True
+            except (ValueError, OSError):
+                inside = False
+            if inside:
+                messagebox.showwarning(
+                    "Keep the game folder clean",
+                    "Choose an output folder outside the game folder. PackIt never writes inside the game folder.",
+                    parent=self.root,
+                )
+                return
+        self.vars["output_dir"].set(str(candidate))
+
+    # ------------------------------------------------------------------ page 1: compression
+
+    def _build_compression_page(self, page: tk.Frame) -> None:
+        panel = tk.Frame(page, bg=COLORS.surface_container_low)
+        panel.pack(fill="x")
+        levels = list(CompressionLevel)
+        self.level_cards: dict[str, M3RadioRow] = {}
+        for index, level in enumerate(levels):
+            current = self.vars["compression"].get()
+            row = M3RadioRow(
+                panel, level.value, level.title, level.description, f"{level.flag}, solid",
+                command=self._select_level, selected=level.value == current,
+                recommended=level is CompressionLevel.BALANCED,
+                font=self._font("title_medium"), desc_font=self._font("body_small"),
+                label_font=self._font("label_medium"),
+            )
+            row.pack(fill="x")
+            if index < len(levels) - 1:
+                tk.Frame(panel, bg=COLORS.outline_variant, height=1).pack(fill="x", padx=SPACE["lg"])
+            self.level_cards[level.value] = row
+
+        self._label(
+            page,
+            "FreeArc stores the whole game folder in one solid archive, and nothing in the folder changes. "
+            "Inno Setup then wraps that archive in a Windows installer with your branding and music. "
+            "PackIt removes its temporary build folder after every build, including failed and cancelled builds.",
+            "body_medium", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=900,
+        ).pack(fill="x", pady=(16, 10))
+        self.verify_check = M3Check(
+            page, "Check the archive with FreeArc before compiling", self.bools["verify_archive"],
+            description="Adds a short verification pass and catches damaged archives before Inno Setup runs.",
+            bg_color=COLORS.surface, hover_bg=COLORS.surface_container_low,
+            font=self._font("body_medium"), desc_font=self._font("body_small"),
+            padx=0, pady=4, wraplength=860,
+        )
+        self.verify_check.pack(fill="x")
+
+    def _select_level(self, value: str) -> None:
+        self.vars["compression"].set(value)
+        self._refresh_level_cards()
+
+    def _refresh_level_cards(self) -> None:
+        if not hasattr(self, "level_cards"):
+            return
+        selected = self.vars["compression"].get()
+        for value, row in self.level_cards.items():
+            row.set_selected(value == selected)
+
+    # ------------------------------------------------------------------ page 2: branding & music
+
+    def _build_branding_page(self, page: tk.Frame) -> None:
+        page.rowconfigure(0, weight=1)
+        page.columnconfigure(0, weight=1)
+        page.columnconfigure(1, weight=0, minsize=344)
+        left = tk.Frame(page, bg=COLORS.surface)
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 24))
+        right = tk.Frame(page, bg=COLORS.surface)
+        right.grid(row=0, column=1, sticky="nsew")
+        self._build_branding_form(left)
+        self._build_preview(right)
+
+    def _asset_row(self, parent: tk.Frame, title: str, var_name: str,
+                   browse_cmd: Callable[[], None]) -> M3TextField:
+        row = tk.Frame(parent, bg=COLORS.surface)
+        row.pack(fill="x", pady=(0, 6))
+        field = self._field(row, title, self.vars[var_name], dense=True)
+        field.pack(side="left", fill="x", expand=True)
+        browse = self._button(row, "Browse...", browse_cmd, kind="tonal", compact=True)
+        browse.pack(side="left", anchor="n", padx=(8, 0), pady=(4, 0))
+        clear = self._button(row, "Clear", lambda name=var_name: self.vars[name].set(""),
+                             kind="text", compact=True)
+        clear.pack(side="left", anchor="n", padx=(2, 0), pady=(4, 0))
+        return field
+
+    def _build_branding_form(self, left: tk.Frame) -> None:
+        self._label(left, "Artwork", "title_medium").pack(anchor="w")
+        self._label(
+            left,
+            "Images are fitted without cropping. Empty fields use the built-in art. Side art looks best near 164:314.",
+            "body_small", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=470,
+        ).pack(anchor="w", pady=(2, 8))
+
+        self._asset_row(left, "Installer icon", "icon_file", lambda: self._pick_asset("icon_file", "Choose an installer icon", [
+            ("Icon or image", "*.ico *.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("All files", "*.*"),
+        ]))
+        self._asset_row(left, "Wizard side artwork", "wizard_image", lambda: self._pick_asset("wizard_image", "Choose tall side artwork", [
+            ("Images", "*.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("All files", "*.*"),
+        ]))
+        self._asset_row(left, "Small header logo", "small_image", lambda: self._pick_asset("small_image", "Choose a small header logo", [
+            ("Images", "*.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("All files", "*.*"),
+        ]))
+        self._asset_row(left, "License file", "license_file", lambda: self._pick_asset("license_file", "Choose a license file", [
+            ("License text", "*.txt *.rtf"), ("All files", "*.*"),
+        ]))
+
+        color_block = tk.Frame(left, bg=COLORS.surface)
+        color_block.pack(fill="x", pady=(2, 2))
+        color_line = tk.Frame(color_block, bg=COLORS.surface)
+        color_line.pack(fill="x")
+        self._label(color_line, "Brand color", "label_large").pack(side="left")
+        self.color_swatch = M3Swatch(
+            color_line, DEFAULT_ACCENT, "Current brand color", selected=True,
+            command=lambda _color: self._pick_color(),
+        )
+        self.color_swatch.pack(side="left", padx=(12, 0))
+        self.color_hex_lbl = self._label(color_line, DEFAULT_ACCENT.upper(), "title_small")
+        self.color_hex_lbl.pack(side="left", padx=(8, 6))
+        pick = self._button(color_line, "Pick color...", self._pick_color, kind="text", compact=True)
+        pick.pack(side="left")
+
+        preset_line = tk.Frame(color_block, bg=COLORS.surface)
+        preset_line.pack(fill="x", pady=(8, 0))
+        self._label(preset_line, "Preset colors", "label_medium",
+                    fg=COLORS.on_surface_variant).pack(side="left", padx=(0, 8))
+        self.preset_swatches: dict[str, dict[str, object]] = {}
+        for name, value in PRESET_COLORS.items():
+            item = tk.Frame(preset_line, bg=COLORS.surface)
+            item.pack(side="left", padx=(0, 10))
+            swatch = M3Swatch(item, value, name, selected=False, command=self._set_color, size=36)
+            swatch.pack()
+            name_lbl = tk.Label(item, text=name, font=self._font("label_small"),
+                                fg=COLORS.on_surface_variant, bg=COLORS.surface, cursor="hand2")
+            name_lbl.pack(pady=(2, 0))
+            name_lbl.bind("<Button-1>", lambda _e, c=value, s=swatch: self._choose_preset(c, s))
+            self.preset_swatches[name] = {"swatch": swatch, "label": name_lbl, "color": value}
+
+        tk.Frame(left, bg=COLORS.outline_variant, height=1).pack(fill="x", pady=(6, 8))
+        self._label(left, "Music", "title_medium").pack(anchor="w")
+        self._label(
+            left, "Optional MP3 or WAV. Plays on the installer Welcome page.",
+            "body_small", fg=COLORS.on_surface_variant, anchor="w",
+        ).pack(anchor="w", pady=(2, 6))
+        self._asset_row(left, "Music file", "music_file", lambda: self._pick_asset("music_file", "Choose background music", [
+            ("Audio", "*.mp3 *.wav"), ("All files", "*.*"),
+        ]))
+
+        settings = tk.Frame(left, bg=COLORS.surface)
+        settings.pack(fill="x", pady=(0, 2))
+        toggles = tk.Frame(settings, bg=COLORS.surface)
+        toggles.pack(fill="x")
+        self.loop_switch = M3Switch(toggles, "Loop", self.bools["music_loop"], font=self._font("body_medium"))
+        self.loop_switch.pack(side="left", padx=(0, 20))
+        self.auto_switch = M3Switch(toggles, "Start automatically", self.bools["music_autostart"], font=self._font("body_medium"))
+        self.auto_switch.pack(side="left")
+        volume_line = tk.Frame(settings, bg=COLORS.surface)
+        volume_line.pack(fill="x", pady=(2, 0))
+        self._label(volume_line, "Volume", "body_medium", fg=COLORS.on_surface_variant).pack(side="left", padx=(0, 10))
+        scale = ttk.Scale(
+            volume_line, from_=0, to=100, orient="horizontal", variable=self.volume_var,
+            command=self._on_volume_scale, length=210, style="M3.Horizontal.TScale",
+        )
+        scale.pack(side="left")
+        self._label(volume_line, "", "label_large", textvariable=self.volume_label_var,
+                    width=4, anchor="w").pack(side="left", padx=(8, 0))
+
+    def _choose_preset(self, color: str, swatch: M3Swatch) -> None:
+        swatch.focus_set()
+        self._set_color(color)
+
+    def _build_preview(self, right: tk.Frame) -> None:
+        panel = tk.Frame(right, bg=COLORS.surface_container_low)
+        panel.pack(fill="both", expand=True)
+        inner = tk.Frame(panel, bg=COLORS.surface_container_low)
+        inner.pack(fill="x", padx=12, pady=12)
+        bg = COLORS.surface_container_low
+        self._label(inner, "Welcome page preview", "title_medium", bg=bg).pack(anchor="w")
+        self._label(inner, "Shown at about 1x.", "body_small", fg=COLORS.on_surface_variant,
+                    bg=bg).pack(anchor="w", pady=(1, 0))
+
+        box = tk.Frame(inner, bg=COLORS.inverse_surface)
+        box.pack(anchor="w", pady=(10, 10))
+        self.preview_side_box = tk.Frame(box, bg=COLORS.surface_container_highest, width=125, height=239)
+        self.preview_side_box.pack(side="left")
+        self.preview_side_box.pack_propagate(False)
+        self.preview_side = tk.Label(
+            self.preview_side_box, bg=COLORS.surface_container_highest, fg=COLORS.on_surface_variant,
+            font=self._font("body_small"), wraplength=108, justify="center", bd=0,
+        )
+        self.preview_side.pack(fill="both", expand=True)
+
+        mock = tk.Frame(box, bg=COLORS.surface_container_lowest, width=190, height=239)
+        mock.pack(side="left")
+        mock.pack_propagate(False)
+        white = COLORS.surface_container_lowest
+        header = tk.Frame(mock, bg=white)
+        header.pack(fill="x", padx=10, pady=(10, 0))
+        welcome = tk.Frame(header, bg=white)
+        welcome.pack(side="left", fill="x", expand=True)
+        self._label(welcome, "Welcome to", "label_small", fg=COLORS.on_surface_variant, bg=white).pack(anchor="w")
+        self.preview_title = tk.Label(
+            welcome, text="Your Game", font=self._font("title_small"), fg=COLORS.on_surface, bg=white,
+            justify="left", anchor="w", wraplength=112,
+        )
+        self.preview_title.pack(anchor="w")
+        self.preview_small = tk.Label(header, bg=white, bd=0)
+        self.preview_small.pack(side="right", anchor="n")
+        self._label(mock, "Setup", "title_medium", fg=COLORS.primary, bg=white).pack(anchor="w", padx=10, pady=(8, 0))
+        self._label(mock, "Click Next to continue.", "body_small",
+                    fg=COLORS.on_surface_variant, bg=white).pack(anchor="w", padx=10, pady=(6, 0))
+        nav = tk.Frame(mock, bg=white)
+        nav.pack(side="bottom", fill="x", padx=10, pady=9)
+        self._label(nav, "Cancel", "label_small", fg=COLORS.on_surface_variant, bg=white).pack(side="left")
+        tk.Label(nav, text="Next >", font=self._font("label_small"), fg=COLORS.on_primary,
+                 bg=COLORS.primary, padx=8, pady=3).pack(side="right")
+
+        self._label(
+            inner, "", "body_small", textvariable=self.music_summary_var, bg=bg,
+            justify="left", anchor="w", wraplength=296,
+        ).pack(fill="x", pady=(2, 0))
+
+    def _pick_asset(self, var_name: str, title: str, filetypes: list[tuple[str, str]]) -> None:
+        current = self.vars[var_name].get().strip()
+        initial = ""
+        if current:
+            parent = Path(current).expanduser().parent
+            if parent.is_dir():
+                initial = str(parent)
+        if not initial:
+            game_dir = self.vars["game_dir"].get().strip()
+            initial = game_dir if game_dir and Path(game_dir).expanduser().is_dir() else str(Path.home())
+        chosen = filedialog.askopenfilename(parent=self.root, title=title, initialdir=initial, filetypes=filetypes)
+        if not chosen:
+            return
+        self.vars[var_name].set(chosen)
+        if var_name in {"icon_file", "wizard_image", "small_image"}:
+            try:
+                check_image_file(chosen)
+            except AssetError as exc:
+                messagebox.showwarning("Image problem", str(exc), parent=self.root)
+
+    def _pick_color(self) -> None:
+        current = self.vars["brand_color"].get().strip()
+        initial = current if HEX_COLOR_RE.match(current) else DEFAULT_ACCENT
+        _rgb, hex_color = colorchooser.askcolor(color=initial, parent=self.root, title="Choose brand color")
+        if hex_color:
+            self._set_color(hex_color)
+
+    def _set_color(self, value: str) -> None:
+        self.vars["brand_color"].set(value.upper())
+
+    def _refresh_color_widgets(self) -> None:
+        if not hasattr(self, "color_swatch"):
+            return
+        value = self.vars["brand_color"].get().strip()
+        if HEX_COLOR_RE.match(value):
+            self.color_swatch.set_color(value)
+            self.color_hex_lbl.configure(text=value.upper(), fg=COLORS.on_surface)
+            selected = value.upper()
+        else:
+            self.color_swatch.set_color(COLORS.surface_container_highest)
+            self.color_hex_lbl.configure(text="Invalid hex", fg=COLORS.error)
+            selected = ""
+        for preset in self.preset_swatches.values():
+            is_selected = str(preset["color"]).upper() == selected
+            swatch = preset["swatch"]
+            label = preset["label"]
+            assert isinstance(swatch, M3Swatch) and isinstance(label, tk.Label)
+            swatch.set_selected(is_selected)
+            label.configure(fg=COLORS.on_surface if is_selected else COLORS.on_surface_variant)
+
+    def _on_volume_scale(self, value: str) -> None:
+        try:
+            numeric = max(0.0, min(100.0, float(value)))
+        except (TypeError, ValueError):
+            return
+        current = self._volume_value()
+        if current is None or abs(current - numeric) > 1e-6:
+            self.volume_var.set(numeric)
+        self.volume_label_var.set(f"{int(round(numeric))}%")
+        self._update_music_summary()
+
+    def _update_music_summary(self) -> None:
+        if not hasattr(self, "music_summary_var"):
+            return
+        path_text = self.vars["music_file"].get().strip()
+        if not path_text:
+            self.music_summary_var.set("Music: not added. The installer will be silent.")
+            return
+        path = Path(path_text).expanduser()
+        volume_value = self._volume_value()
+        volume = int(round(volume_value)) if volume_value is not None else 40
+        if not path.is_file():
+            self.music_summary_var.set(f"Music: {path.name} (file not found)")
+            return
+        try:
+            size = format_bytes(path.stat().st_size)
+        except OSError:
+            size = ""
+        mode = "Loops" if self.bools["music_loop"].get() else "Plays once"
+        start = "starts on the Welcome page" if self.bools["music_autostart"].get() else "off until the player ticks it"
+        detail = ", ".join(part for part in (path.name, size, f"{mode}, {start}", f"volume {volume}%") if part)
+        self.music_summary_var.set(f"Music: {detail}")
+
+    def _volume_value(self) -> float | None:
+        try:
+            return float(self.volume_var.get())
+        except (tk.TclError, ValueError):
+            return None
+
+    def _schedule_preview(self, *_args) -> None:
+        if self._loading or not hasattr(self, "preview_side"):
+            return
+        if self._preview_after_id is not None:
+            try:
+                self.root.after_cancel(self._preview_after_id)
+            except tk.TclError:
+                pass
+        self._preview_after_id = self.root.after(90, self._refresh_preview)
+
+    def _refresh_preview(self) -> None:
+        self._preview_after_id = None
+        if not hasattr(self, "preview_side"):
+            return
+        config = self._collect_config()
+        self.preview_title.configure(text=config.display_name)
+        placeholder = COLORS.surface_container_highest
+        try:
+            preview = load_preview(config)
+            side = preview.wizard.resize((125, 239), Image.LANCZOS)
+            small = preview.small.copy()
+            small.thumbnail((48, 48), Image.LANCZOS)
+            self._preview_side_photo = ImageTk.PhotoImage(side)
+            self._preview_small_photo = ImageTk.PhotoImage(small)
+            self.preview_side_box.configure(bg=placeholder)
+            self.preview_side.configure(image=self._preview_side_photo, text="", bg=placeholder)
+            self.preview_small.configure(image=self._preview_small_photo, text="")
+        except Exception as exc:  # A broken custom image must not break the wizard.
+            self._preview_side_photo = None
+            self._preview_small_photo = None
+            message = str(exc).strip().splitlines()[0][:90]
+            self.preview_side_box.configure(bg=COLORS.error_container)
+            self.preview_side.configure(
+                image="", text=f"Preview unavailable\n\n{message}",
+                bg=COLORS.error_container, fg=COLORS.on_error_container,
+            )
+            self.preview_small.configure(image="", text="")
+
+    # ------------------------------------------------------------------ page 3: shortcuts
+
+    def _build_shortcuts_page(self, page: tk.Frame) -> None:
+        panel = tk.Frame(page, bg=COLORS.surface_container_low)
+        panel.pack(fill="x")
+        options = [
+            ("Start Menu shortcut", "Adds the game and an uninstall shortcut to the Start Menu.", "start_menu_shortcut"),
+            ("Desktop shortcut", "Places a shortcut to the game on the Windows desktop.", "desktop_shortcut"),
+            ("Launch after install", "Offers to start the game when setup finishes. Silent installs skip this.", "launch_after_install"),
+        ]
+        for index, (title, description, key) in enumerate(options):
+            check = M3Check(
+                panel, title, self.bools[key], description=description,
+                bg_color=COLORS.surface_container_low, hover_bg=COLORS.surface_container_high,
+                font=self._font("title_small"), desc_font=self._font("body_small"),
+                padx=14, pady=12, wraplength=820,
+            )
+            check.pack(fill="x")
+            if index < len(options) - 1:
+                tk.Frame(panel, bg=COLORS.outline_variant, height=1).pack(fill="x", padx=SPACE["lg"])
+
+        notes = tk.Frame(page, bg=COLORS.surface)
+        notes.pack(fill="x", pady=(16, 0))
+        self._label(notes, "What setup does", "title_medium").pack(anchor="w")
+        self._label(
+            notes,
+            "Setup installs to Program Files by default and asks for administrator rights. "
+            "Players can pick another folder. Uninstalling removes the install folder. "
+            "The license page appears only when you add a license file.",
+            "body_medium", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=900,
+        ).pack(fill="x", pady=(4, 0))
+
+    # ------------------------------------------------------------------ page 4: build
+
+    def _build_build_page(self, page: tk.Frame) -> None:
+        summary = tk.Frame(page, bg=COLORS.surface_container_low)
+        summary.pack(fill="x")
+        for col in range(3):
+            summary.columnconfigure(col, weight=1, uniform="summary")
+        cells = [
+            ("game", "Game", 0, 0, 1), ("version", "Version", 0, 1, 1), ("compression", "Compression", 0, 2, 1),
+            ("installer", "Installer file", 1, 0, 1), ("music", "Music", 1, 1, 1), ("shortcuts", "Shortcuts", 1, 2, 1),
+            ("branding", "Branding", 2, 0, 1), ("output", "Output folder", 2, 1, 2),
+        ]
+        self.summary_vars = {}
+        for key, label, row, col, span in cells:
+            cell = tk.Frame(summary, bg=COLORS.surface_container_low)
+            cell.grid(row=row, column=col, columnspan=span, sticky="nw",
+                      padx=(14 if col == 0 else 10, 8), pady=(10 if row == 0 else 3, 2 if row == 2 else 6))
+            self._label(cell, label, "label_small", fg=COLORS.on_surface_variant,
+                        bg=COLORS.surface_container_low).pack(anchor="w")
+            var = tk.StringVar(value="")
+            self.summary_vars[key] = var
+            tk.Label(
+                cell, textvariable=var, font=self._font("title_small"), fg=COLORS.on_surface,
+                bg=COLORS.surface_container_low, justify="left", anchor="w",
+                wraplength=220 if span == 1 else 460,
+            ).pack(anchor="w", pady=(1, 0))
+
+        tools = tk.Frame(page, bg=COLORS.surface)
+        tools.pack(fill="x", pady=(12, 0))
+        tools.columnconfigure(2, weight=1)
+        self._label(tools, "Build tools", "title_medium").grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 2))
+        self._label(tools, "Inno Setup", "label_large").grid(row=1, column=0, sticky="w", padx=(0, 8))
+        self.iscc_mark = StatusMark(tools, size=18, state="neutral")
+        self.iscc_mark.grid(row=1, column=1, sticky="w", padx=(0, 6), pady=(0, 2))
+        self.iscc_status_lbl = self._label(
+            tools, "", "body_small", fg=COLORS.on_surface_variant, justify="left", anchor="w",
+            wraplength=560, textvariable=self.iscc_status_var,
+        )
+        self.iscc_status_lbl.grid(row=1, column=2, sticky="ew", pady=(0, 2))
+        self.locate_btn = self._button(tools, "Locate ISCC.exe...", self._on_locate_iscc, kind="outlined", compact=True)
+        self.locate_btn.grid(row=1, column=3, sticky="e", padx=(8, 0), pady=(0, 2))
+        self._label(tools, "FreeArc", "label_large").grid(row=2, column=0, sticky="w", padx=(0, 8))
+        self.arc_mark = StatusMark(tools, size=18, state="neutral")
+        self.arc_mark.grid(row=2, column=1, sticky="w", padx=(0, 6))
+        self.arc_status_lbl = self._label(
+            tools, "", "body_small", fg=COLORS.on_surface_variant, justify="left", anchor="w",
+            wraplength=620, textvariable=self.arc_status_var,
+        )
+        self.arc_status_lbl.grid(row=2, column=2, columnspan=2, sticky="ew")
+
+        progress_head = tk.Frame(page, bg=COLORS.surface)
+        progress_head.pack(fill="x", pady=(12, 0))
+        self.stage_lbl = self._label(progress_head, "", "title_small", textvariable=self.stage_var)
+        self.stage_lbl.pack(side="left")
+        controls = tk.Frame(progress_head, bg=COLORS.surface)
+        controls.pack(side="right")
+        self.percent_lbl = self._label(controls, "", "label_large", fg=COLORS.primary,
+                                       textvariable=self.percent_var, width=5, anchor="e")
+        self.percent_lbl.pack(side="left")
+        self.cancel_btn = self._button(controls, "Cancel build", self._cancel_build, kind="outlined", compact=True)
+
+        self.progress = M3ProgressBar(page, height=10, bg_color=COLORS.surface)
+        self.progress.pack(fill="x", pady=(4, 8))
+
+        log_header = tk.Frame(page, bg=COLORS.surface)
+        log_header.pack(fill="x", pady=(0, 4))
+        self._label(log_header, "Build log", "label_medium", fg=COLORS.on_surface_variant).pack(side="left")
+
+        log_frame = tk.Frame(page, bg=COLORS.surface_container_lowest, highlightthickness=1,
+                             highlightbackground=COLORS.outline_variant, bd=0)
+        log_frame.pack(fill="x")
+        self.log_text = tk.Text(
+            log_frame, height=5, wrap="word", state="disabled", bg=COLORS.surface_container_lowest,
+            fg=COLORS.on_surface, font=(self.mono_family, 9), relief="flat", bd=0, padx=12, pady=8,
+            insertbackground=COLORS.on_surface, selectbackground=COLORS.secondary_container,
+            selectforeground=COLORS.on_secondary_container, highlightthickness=0,
+        )
+        self.log_text.pack(side="left", fill="both", expand=True)
+        scrollbar = ttk.Scrollbar(log_frame, orient="vertical", command=self.log_text.yview,
+                                  style="M3.Vertical.TScrollbar")
+        scrollbar.pack(side="right", fill="y")
+        self.log_text.configure(yscrollcommand=scrollbar.set)
+        self.log_text.tag_configure("ok", foreground=COLORS.primary)
+        self.log_text.tag_configure("err", foreground=COLORS.error)
+        self.log_text.tag_configure("warn", foreground=COLORS.warning)
+        self.log_text.tag_configure("muted", foreground=COLORS.on_surface_variant)
+        self._clear_log()
+
+        self._build_spacer = tk.Frame(page, bg=COLORS.surface)
+        self._build_spacer.pack(fill="both", expand=True)
+
+        self.result_frame = tk.Frame(page, bg=COLORS.primary_container)
+        self.result_mark = StatusMark(self.result_frame, size=20, state="ok", bg_color=COLORS.primary_container)
+        self.result_mark.pack(side="left", anchor="n", padx=(12, 0), pady=12)
+        self.result_msg_lbl = tk.Label(
+            self.result_frame, text="", font=self._font("body_medium"), fg=COLORS.on_primary_container,
+            bg=COLORS.primary_container, justify="left", anchor="w", wraplength=620,
+        )
+        self.result_msg_lbl.pack(side="left", fill="x", expand=True, padx=(8, 12), pady=10)
+        self.open_folder_btn = self._button(
+            self.result_frame, "Open output folder", self._open_output_folder, kind="outlined",
+            compact=True, parent_bg_color=COLORS.primary_container,
+        )
+
+    def _update_build_summary(self) -> None:
+        if not self.summary_vars:
+            return
+        config = self._collect_config()
+        art = [
+            label for label, value in (
+                ("icon", config.icon_file), ("wizard art", config.wizard_image), ("logo", config.small_image),
+            ) if value
+        ]
+        branding = ", ".join(art) if art else "Built-in art"
+        branding += f", {config.brand_color}"
+        if config.license_file:
+            branding += ", license page"
+        shortcuts: list[str] = []
+        if config.start_menu_shortcut:
+            shortcuts.append("Start Menu")
+        if config.desktop_shortcut:
+            shortcuts.append("Desktop")
+        if config.launch_after_install:
+            shortcuts.append("Launch after install")
+        self.summary_vars["game"].set(config.display_name)
+        self.summary_vars["version"].set(config.version or "(not set)")
+        self.summary_vars["compression"].set(f"{config.compression.title}, {config.compression.flag}, solid")
+        self.summary_vars["music"].set(Path(config.music_file).name if config.music_file else "None")
+        self.summary_vars["installer"].set(config.installer_filename)
+        self.summary_vars["shortcuts"].set(", ".join(shortcuts) if shortcuts else "None")
+        self.summary_vars["branding"].set(branding)
+        self.summary_vars["output"].set(config.output_dir or "(not set)")
+
+    def _refresh_tools_status(self) -> None:
+        if not hasattr(self, "iscc_status_lbl"):
+            return
+        preferred = self.vars["iscc_path"].get().strip()
+        iscc = find_iscc(preferred)
+        if iscc is not None:
+            self.iscc_status_var.set(f"Ready: {iscc}")
+            self.iscc_status_lbl.configure(fg=COLORS.on_surface_variant)
+            self.iscc_mark.set_state("ok")
+            self._rail_marks["iscc"].set_state("ok")
+            self.sidebar_iscc_var.set("Inno Setup ready")
+            self._rail_status_labels["iscc"].configure(fg=COLORS.on_surface_variant)
+        elif preferred:
+            self.iscc_status_var.set(f"Not found at the selected path: {preferred}. Select ISCC.exe again.")
+            self.iscc_status_lbl.configure(fg=COLORS.error)
+            self.iscc_mark.set_state("error")
+            self._rail_marks["iscc"].set_state("error")
+            self.sidebar_iscc_var.set("Inno Setup path invalid")
+            self._rail_status_labels["iscc"].configure(fg=COLORS.error)
+        else:
+            self.iscc_status_var.set("Not found. Install Inno Setup 6 or newer, then select ISCC.exe.")
+            self.iscc_status_lbl.configure(fg=COLORS.error)
+            self.iscc_mark.set_state("error")
+            self._rail_marks["iscc"].set_state("error")
+            self.sidebar_iscc_var.set("Inno Setup missing")
+            self._rail_status_labels["iscc"].configure(fg=COLORS.error)
+
+        bundled = find_bundled_tools()
+        if bundled is not None:
+            self.arc_status_var.set(f"FreeArc {bundled.arc_version} and the unpacker library are bundled. No extra downloads.")
+            self.arc_status_lbl.configure(fg=COLORS.on_surface_variant)
+            self.arc_mark.set_state("ok")
+            self._rail_marks["arc"].set_state("ok")
+            self.sidebar_arc_var.set(f"FreeArc {bundled.arc_version} bundled")
+            self._rail_status_labels["arc"].configure(fg=COLORS.on_surface_variant)
+        else:
+            self.arc_status_var.set("FreeArc files are missing. Restore the vendor/freearc folder.")
+            self.arc_status_lbl.configure(fg=COLORS.error)
+            self.arc_mark.set_state("error")
+            self._rail_marks["arc"].set_state("error")
+            self.sidebar_arc_var.set("FreeArc files missing")
+            self._rail_status_labels["arc"].configure(fg=COLORS.error)
+
+    def _on_locate_iscc(self) -> None:
+        current = self.vars["iscc_path"].get().strip()
+        initial = ""
+        if current:
+            parent = Path(current).expanduser().parent
+            if parent.is_dir():
+                initial = str(parent)
+        if not initial:
+            initial = str(Path.home())
+        chosen = filedialog.askopenfilename(
+            parent=self.root, title="Locate ISCC.exe", initialdir=initial,
+            filetypes=[("Inno Setup compiler", "ISCC.exe"), ("Programs", "*.exe"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        if Path(chosen).name.lower() != "iscc.exe":
+            if not messagebox.askyesno(
+                "Is this the Inno Setup compiler?",
+                "The selected file is not named ISCC.exe. Use it anyway?",
+                parent=self.root,
+            ):
+                return
+        self.vars["iscc_path"].set(chosen)
+        self._refresh_tools_status()
+
+    # ------------------------------------------------------------------ form state
+
+    def _collect_config(self) -> InstallerConfig:
+        data: dict[str, object] = {key: var.get().strip() for key, var in self.vars.items()}
+        data["compression"] = CompressionLevel(str(data["compression"]))
+        volume = self._volume_value()
+        data["music_volume"] = max(0, min(100, int(round(volume)))) if volume is not None else 40
+        for key, var in self.bools.items():
+            data[key] = bool(var.get())
+        return InstallerConfig(**data)  # type: ignore[arg-type]
+
+    def _apply_config(self, config: InstallerConfig) -> None:
+        data = config.to_dict()
+        self._loading = True
+        try:
+            for key, var in self.vars.items():
+                value = data.get(key, "")
+                var.set("" if value is None else str(value))
+            for key, var in self.bools.items():
+                var.set(bool(data.get(key, False)))
+            self.volume_var.set(float(data.get("music_volume", 40)))
+        finally:
+            self._loading = False
+        self._folder_touched = bool(config.install_folder.strip())
+        self._installer_touched = bool(config.installer_name.strip())
+        self.volume_label_var.set(f"{int(round(float(self.volume_var.get())))}%")
+        self._refresh_after_config()
+
+    def _refresh_after_config(self) -> None:
+        self.installer_preview_text()
+        self._refresh_level_cards()
+        self._refresh_color_widgets()
+        self._update_music_summary()
+        self._refresh_preview()
+        self._refresh_tools_status()
+        self._update_build_summary()
+        self._update_title()
+
+    def _update_title(self) -> None:
+        if self.project_path is not None:
+            self.root.title(f"{APP_NAME} - {self.project_path.name}")
+        else:
+            self.root.title(f"{APP_NAME} - Installer Maker")
+
+    def installer_preview_text(self) -> None:
+        config = self._collect_config()
+        output = config.output_dir
+        if output:
+            self.installer_preview_var.set(str(Path(output).expanduser() / config.installer_filename))
+        else:
+            self.installer_preview_var.set(f"{config.installer_filename}  (choose an output folder)")
+
+    def _on_title_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        base = _derive_folder_name(self.vars["game_name"].get())
+        if not self._folder_touched:
+            self.vars["install_folder"].set(base)
+        if not self._installer_touched:
+            self.vars["installer_name"].set(f"{base}-Setup" if base else "")
+
+    def _bind_traces(self) -> None:
+        self.vars["game_name"].trace_add("write", self._on_title_changed)
+        for key in ("installer_name", "output_dir", "game_name", "install_folder"):
+            self.vars[key].trace_add("write", lambda *_a: self._loading or self.installer_preview_text())
+        for key in ("brand_color",):
+            self.vars[key].trace_add("write", lambda *_a: self._loading or self._refresh_color_widgets())
+            self.vars[key].trace_add("write", self._schedule_preview)
+        for key in ("wizard_image", "small_image", "icon_file", "game_name"):
+            self.vars[key].trace_add("write", self._schedule_preview)
+        self.vars["music_file"].trace_add("write", lambda *_a: self._loading or self._update_music_summary())
+        for key in ("music_loop", "music_autostart"):
+            self.bools[key].trace_add("write", lambda *_a: self._loading or self._update_music_summary())
+        self.volume_var.trace_add("write", lambda *_a: self._loading or self._update_music_summary())
+
+    # ------------------------------------------------------------------ navigation
+
+    def _show_step(self, index: int) -> None:
+        self.current = index
+        for page in self.pages:
+            page.pack_forget()
+        self.pages[index].pack(fill="both", expand=True)
+        heading, subheading = STEP_HEADINGS[index]
+        self.step_lbl.configure(text=f"Step {index + 1} of {len(STEP_NAMES)}")
+        self.heading_lbl.configure(text=heading)
+        self.subheading_lbl.configure(text=subheading)
+        self._refresh_rail()
+        if index == 0:
+            self.installer_preview_text()
+        if index == 2:
+            self._refresh_color_widgets()
+            self._update_music_summary()
+            self._schedule_preview()
+        if index == 4:
+            self._update_build_summary()
+            self._refresh_tools_status()
+        self._update_nav()
+
+    def _update_nav(self) -> None:
+        if self.building:
+            self._set_enabled(self.back_btn, False)
+            self._set_enabled(self.open_btn, False)
+            self._set_enabled(self.save_btn, False)
+            self._set_enabled(self.locate_btn, False)
+            self.next_btn.set_text("Building...")
+            self._set_enabled(self.next_btn, False)
+            return
+        self._set_enabled(self.back_btn, self.current > 0)
+        self._set_enabled(self.open_btn, True)
+        self._set_enabled(self.save_btn, True)
+        self._set_enabled(self.locate_btn, True)
+        if self.current == 4:
+            self.next_btn.set_text("Build again" if self.build_state == "done" else "Build installer")
+        else:
+            self.next_btn.set_text("Next")
+        self._set_enabled(self.next_btn, True)
+
+    def _validate_step(self, index: int) -> bool:
+        config = self._collect_config()
+        errors: list[str] = []
+        if index == 0:
+            errors = config.validate_game()
+        elif index == 2:
+            errors = config.validate_branding()
+            if not errors:
+                for label, value in (
+                    ("Icon", config.icon_file), ("Wizard image", config.wizard_image), ("Small image", config.small_image),
+                ):
+                    if value:
+                        try:
+                            check_image_file(value)
+                        except AssetError as exc:
+                            errors.append(f"{label}: {exc}")
+        if errors:
+            messagebox.showwarning("Check this step", "\n".join(errors), parent=self.root)
+            return False
+        return True
+
+    def _next(self) -> None:
+        if self.building:
+            return
+        if self.current < len(STEP_NAMES) - 1:
+            if self._validate_step(self.current):
+                self._show_step(self.current + 1)
+        else:
+            self._start_build()
+
+    def _back(self) -> None:
+        if not self.building and self.current > 0:
+            self._show_step(self.current - 1)
+
+    def _on_step_click(self, target: int) -> None:
+        if self.building or target == self.current:
+            return
+        if target > self.current:
+            for step in range(self.current, target):
+                if not self._validate_step(step):
+                    if step != self.current:
+                        self._show_step(step)
+                    return
+        self._show_step(target)
+
+    # ------------------------------------------------------------------ project files
+
+    def _on_open_project(self) -> None:
+        if self.building:
+            return
+        chosen = filedialog.askopenfilename(
+            parent=self.root, title="Open a PackIt project",
+            initialdir=str(self.project_path.parent) if self.project_path else str(Path.home()),
+            filetypes=[("PackIt project", "*.packit.json *.json"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        try:
+            data = json.loads(Path(chosen).read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("The project file does not contain a settings object.")
+            if isinstance(data.get("settings"), dict):
+                data = data["settings"]
+            config = InstallerConfig.from_dict(data)
+        except (OSError, ValueError, TypeError) as exc:
+            messagebox.showerror("Could not open project", f"The project file could not be read.\n\n{exc}", parent=self.root)
+            return
+        self.project_path = Path(chosen)
+        self.build_result = None
+        self.build_state = "idle"
+        self.result_frame.pack_forget()
+        self._clear_log()
+        self.progress.set(0.0)
+        self.percent_var.set("0%")
+        self.stage_var.set("Ready to build.")
+        self._apply_config(config)
+        self._show_step(0)
+
+    def _on_save_project(self) -> None:
+        if self.building:
+            return
+        if self.project_path is not None:
+            target = self.project_path
+        else:
+            chosen = filedialog.asksaveasfilename(
+                parent=self.root, title="Save PackIt project", initialdir=str(Path.home()),
+                initialfile="my-game.packit.json", defaultextension=".packit.json",
+                filetypes=[("PackIt project", "*.packit.json"), ("JSON", "*.json")],
+            )
+            if not chosen:
+                return
+            target = Path(chosen)
+        config = self._collect_config()
+        payload = {"packit_project": 1, "settings": config.to_dict()}
+        try:
+            target.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror("Could not save project", f"The project could not be saved.\n\n{exc}", parent=self.root)
+            return
+        self.project_path = target
+        self._update_title()
+        self._append_log(f"Project saved: {target}", "ok")
+
+    # ------------------------------------------------------------------ build
+
+    def _clear_log(self) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        self.log_text.insert("end", "No build output yet.\n", ("muted",))
+        self.log_text.configure(state="disabled")
+
+    def _append_log(self, text: str, tag: str | None = None) -> None:
+        if not hasattr(self, "log_text"):
+            return
+        self.log_text.configure(state="normal")
+        for line in str(text).splitlines() or [""]:
+            self.log_text.insert("end", line + "\n", (tag,) if tag else ())
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def _set_progress(self, percent: float | None) -> None:
+        if percent is None:
+            return
+        value = max(0.0, min(100.0, float(percent)))
+        self.progress.set(value)
+        self.percent_var.set(f"{int(round(value))}%")
+
+    def _start_build(self) -> None:
+        if self.building:
+            return
+        config = self._collect_config()
+        errors = config.validate()
+        if errors:
+            messagebox.showwarning("Check the project", "\n".join(errors), parent=self.root)
+            return
+        self.building = True
+        self.build_state = "building"
+        self.build_result = None
+        self.closing = False
+        self.cancel_event = threading.Event()
+        self.result_frame.pack_forget()
+        self._clear_log()
+        self._append_log("Starting build...", "muted")
+        self._set_progress(0.0)
+        self.stage_var.set("Checking project...")
+        self.cancel_btn.set_text("Cancel build")
+        self._set_enabled(self.cancel_btn, True)
+        self.cancel_btn.pack(side="left", padx=(10, 0))
+        self._update_nav()
+        self._refresh_tools_status()
+        worker = threading.Thread(target=self._build_worker, args=(config,), daemon=True, name="packit-build")
+        worker.start()
+
+    def _build_worker(self, config: InstallerConfig) -> None:
+        try:
+            build_installer(config, on_event=self.queue.put, cancel_event=self.cancel_event)
+        except BuildCancelled as exc:
+            self.queue.put(BuildEvent("cancelled", str(exc) or "Build cancelled."))
+        except BuildError as exc:
+            self.queue.put(BuildEvent("error", str(exc)))
+        except Exception as exc:  # Keep the GUI alive even for unexpected failures.
+            self.queue.put(BuildEvent("error", f"Unexpected error: {exc}"))
+
+    def _cancel_build(self) -> None:
+        if self.building and self.cancel_event is not None:
+            self.cancel_event.set()
+            self._set_enabled(self.cancel_btn, False)
+            self.cancel_btn.set_text("Cancelling...")
+            self.stage_var.set("Cancelling build...")
+            self._append_log("Cancelling build...", "muted")
+
+    def _poll_build_queue(self) -> None:
+        if self.destroyed:
+            return
+        try:
+            while True:
+                event = self.queue.get_nowait()
+                self._handle_build_event(event)
+                if self.destroyed:
+                    return
+        except queue.Empty:
+            pass
+        if not self.destroyed:
+            self._poll_id = self.root.after(60, self._poll_build_queue)
+
+    def _handle_build_event(self, event: BuildEvent) -> None:
+        if event.kind == "log":
+            self._append_log(event.message)
+        elif event.kind == "stage":
+            if event.message:
+                self.stage_var.set(event.message)
+            self._set_progress(event.percent)
+        elif event.kind == "progress":
+            self._set_progress(event.percent)
+        elif event.kind == "done" and event.result is not None:
+            self._finish_success(event.result)
+        elif event.kind == "cancelled":
+            self._finish_failure(event.message or "Build cancelled.", cancelled=True)
+        elif event.kind == "error":
+            self._finish_failure(event.message or "The build failed.", cancelled=False)
+
+    def _hide_cancel(self) -> None:
+        self.cancel_btn.pack_forget()
+
+    def _finish_success(self, result: BuildResult) -> None:
+        self.building = False
+        self.build_state = "done"
+        self.build_result = result
+        self._hide_cancel()
+        self.progress.set(100.0)
+        self.percent_var.set("100%")
+        self.stage_var.set("Build complete.")
+        if self.closing:
+            self._destroy_now()
+            return
+        message = (
+            f"Installer ready. {format_bytes(result.installer_bytes)}, "
+            f"archive {result.archive_percent:.1f}% of the game, {result.duration_seconds:.1f} s\n"
+            f"{result.installer_path}"
+        )
+        self._show_result(message, ok=True)
+        self._update_nav()
+
+    def _finish_failure(self, message: str, cancelled: bool) -> None:
+        self.building = False
+        self.build_state = "cancelled" if cancelled else "error"
+        self._hide_cancel()
+        if cancelled:
+            self.stage_var.set("Build cancelled. Temporary files were removed.")
+            self._append_log("Build cancelled.", "muted")
+        else:
+            self.stage_var.set("Build failed.")
+            self._append_log(message, "err")
+        if self.closing:
+            self._destroy_now()
+            return
+        text = message if not cancelled else "Build cancelled. The game folder was not changed and temporary files were removed."
+        self._show_result(text, ok=False)
+        self._update_nav()
+
+    def _show_result(self, message: str, ok: bool) -> None:
+        if ok:
+            bg, fg = COLORS.primary_container, COLORS.on_primary_container
+        else:
+            bg, fg = COLORS.error_container, COLORS.on_error_container
+        self.result_frame.configure(bg=bg)
+        self.result_mark.configure(bg=bg)
+        self.result_mark.set_state("ok" if ok else "error")
+        self.result_msg_lbl.configure(text=message, bg=bg, fg=fg)
+        self.open_folder_btn.pack_forget()
+        if ok:
+            self.open_folder_btn.pack(side="right", padx=(8, 12), pady=8)
+        self.result_frame.pack(fill="x", pady=(10, 0), before=self._build_spacer)
+
+    def _open_output_folder(self) -> None:
+        folder = self.build_result.installer_path.parent if self.build_result else None
+        if folder is None or not folder.exists():
+            messagebox.showinfo("Output folder", "Build the installer first. The output folder is created during the build.", parent=self.root)
+            return
+        try:
+            if os.name == "nt":
+                os.startfile(str(folder))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(folder)])
+            else:
+                subprocess.Popen(["xdg-open", str(folder)])
+        except OSError as exc:
+            messagebox.showwarning("Could not open folder", f"Open this folder yourself:\n{folder}\n\n{exc}", parent=self.root)
+
+    # ------------------------------------------------------------------ close
+
+    def _destroy_now(self) -> None:
+        if self.destroyed:
+            return
+        self.destroyed = True
+        for after_id in (self._poll_id, self._preview_after_id):
+            if after_id is not None:
+                try:
+                    self.root.after_cancel(after_id)
+                except tk.TclError:
+                    pass
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def _on_close(self) -> None:
+        if not self.building:
+            self._destroy_now()
+            return
+        if not messagebox.askyesno(
+            "Build in progress",
+            "A build is still running.\n\nCancel the build, remove temporary files and exit?",
+            parent=self.root,
+        ):
+            return
+        self.closing = True
+        if self.cancel_event is not None:
+            self.cancel_event.set()
+        self._set_enabled(self.cancel_btn, False)
+        self.cancel_btn.set_text("Cancelling...")
+        self.stage_var.set("Cancelling build before exit...")
+        self._append_log("Cancelling build and removing temporary files...", "muted")
+
+
+def run() -> None:
+    """Start the PackIt GUI."""
+    root = tk.Tk()
+    WizardApp(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    run()

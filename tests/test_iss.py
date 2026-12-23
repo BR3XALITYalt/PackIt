@@ -1,0 +1,119 @@
+from packit.images import BrandingAssets
+from packit.iss import generate_iss
+from packit.models import InstallerConfig
+
+
+def assets(**overrides) -> BrandingAssets:
+    values = dict(
+        accent_hex="#14B8A6",
+        icon_rel=r"assets\icon.ico",
+        wizard_rel=r"assets\wizard.bmp",
+        small_rel=r"assets\small.bmp",
+    )
+    values.update(overrides)
+    return BrandingAssets(**values)
+
+
+def base_config(**overrides) -> InstallerConfig:
+    values = dict(
+        game_name='My "Game"',
+        version="2.3.4-beta",
+        publisher="Acme & Sons",
+        game_exe=r"bin\run.exe",
+        output_dir="/tmp/out",
+    )
+    values.update(overrides)
+    return InstallerConfig(**values)
+
+
+def test_default_script_sections_and_names():
+    text = generate_iss(base_config(), assets())
+    assert 'AppName={#MyAppName}' in text
+    assert '#define MyAppName "My ""Game"""' in text
+    assert '#define MyAppPublisher "Acme & Sons"' in text
+    assert "#define MyAppVersion \"2.3.4-beta\"" in text
+    assert "#define MyAppExeName \"bin\\run.exe\"" in text
+    assert "#define MyLinkName \"My 'Game'\"" in text
+    assert "WizardImageFile=assets\\wizard.bmp" in text
+    assert "WizardSmallImageFile=assets\\small.bmp" in text
+    assert "SetupIconFile=assets\\icon.ico" in text
+    assert "VersionInfoVersion=2.3.4.0" in text
+    assert 'MessagesFile: "compiler:Default.isl"' in text
+    assert "LicenseFile=" not in text
+    assert "[Tasks]" not in text
+    assert "[Run]" in text
+    assert "skipifsilent" in text
+    assert 'Type: filesandordirs; Name: "{app}"' in text
+    assert "WizardResizable" not in text
+
+
+def test_optional_features_are_included_or_omitted():
+    config = base_config(
+        license_file="/docs/eula.txt", desktop_shortcut=True, start_menu_shortcut=False,
+        launch_after_install=False, music_file="/audio/tune.mp3", music_loop=True,
+        music_autostart=False, music_volume=80,
+    )
+    text = generate_iss(config, assets(music_rel=r"assets\music.mp3", music_ext=".mp3", license_rel=r"assets\license.txt"))
+    assert "LicenseFile=assets\\license.txt" in text
+    assert "[Tasks]" in text
+    assert "desktopicon" in text
+    assert "[Run]" not in text
+    assert 'Name: "{group}\\{#MyLinkName}"' not in text
+    assert 'Name: "{group}\\Uninstall {#MyLinkName}"' not in text
+    assert 'Name: "{autodesktop}\\{#MyLinkName}"' in text
+    assert "packit_music.mp3" in text
+    assert "MusicFile = 'packit_music.mp3'" in text
+    assert "MusicType = 'mpegvideo'" in text
+    assert "MusicLoop = True" in text
+    assert "MusicAutoStart = False" in text
+    assert "MusicVolume = 800" in text
+
+
+def test_wav_and_no_music_variants():
+    wav = generate_iss(
+        base_config(music_file="/audio/tune.wav", music_autostart=True),
+        assets(music_rel=r"assets\music.wav", music_ext=".wav"),
+    )
+    assert "packit_music.wav" in wav
+    assert "MusicType = 'waveaudio'" in wav
+    assert "MusicAutoStart = True" in wav
+
+    silent = generate_iss(base_config(), assets())
+    assert "MusicFile = ''" in silent
+    assert "packit_music" not in silent
+    assert "WizardSilent" in silent
+
+
+def test_embedded_pascal_uses_clean_extraction_and_cancel():
+    code = generate_iss(base_config(music_file="/a.mp3"), assets(music_rel=r"assets\music.mp3", music_ext=".mp3"))
+    assert "function FreeArcExtract(" in code
+    assert "external 'FreeArcExtract@files:unarc.dll cdecl';" in code
+    assert "CreateCallback(@FreeArcCallback)" in code
+    assert "InnoCallback" not in code
+    assert "ExtractTemporaryFile('payload.arc')" in code
+    assert "ExtractTemporaryFile(MusicFile)" in code
+    assert "TOutputProgressWizardPage" in code
+    assert "CreateOutputProgressPage" in code
+    assert "ssInstall" in code
+    assert "Abort;" in code
+    assert "DelTree(DestPath, True, True, True)" in code
+    assert "ArcCancelCode = -10" in code
+    assert "Buffer := S + #0;" in code
+    assert "WizardForm.CancelButton.OnClick := @UnpackCancelButtonClick;" in code
+    assert "CurPageChanged" in code
+    assert "mciSendStringW@winmm.dll" in code
+    assert "WizardSilent" in code
+
+
+def test_no_pascal_line_starts_with_section_bracket():
+    text = generate_iss(base_config(), assets(music_rel=r"assets\music.mp3", music_ext=".mp3"))
+    allowed = {"[Setup]", "[Languages]", "[Tasks]", "[Files]", "[Icons]", "[Run]", "[UninstallDelete]", "[Code]"}
+    for line in text.splitlines():
+        if line.startswith("["):
+            assert line in allowed, line
+
+
+def test_quotes_in_version_and_publisher_are_escaped():
+    text = generate_iss(base_config(publisher='Bob "The Builder"', version='1.0 "beta"'), assets())
+    assert '#define MyAppPublisher "Bob ""The Builder""' in text
+    assert '#define MyAppVersion "1.0 ""beta"""' in text

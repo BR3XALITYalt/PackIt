@@ -1,0 +1,111 @@
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from packit.images import (
+    AssetError,
+    check_image_file,
+    load_preview,
+    prepare_branding,
+)
+from packit.models import InstallerConfig
+
+
+def test_builtin_branding_assets(tmp_path):
+    config = InstallerConfig(game_name="Quest", brand_color="#3B82F6")
+    assets = prepare_branding(config, tmp_path)
+    stage = tmp_path / "assets"
+
+    assert assets.accent_hex == "#3B82F6"
+    assert assets.music_rel is None
+    assert assets.license_rel is None
+    assert (stage / "icon.ico").is_file()
+    with Image.open(stage / "icon.ico") as icon:
+        assert icon.format == "ICO"
+        assert max(icon.ico.sizes()) == (256, 256)
+
+    with Image.open(stage / "wizard.bmp") as wizard:
+        assert wizard.format == "BMP"
+        assert wizard.mode == "RGB"
+        assert wizard.size == (404, 772)
+    with Image.open(stage / "small.bmp") as small:
+        assert small.format == "BMP"
+        assert small.mode == "RGB"
+        assert small.size == (256, 256)
+
+
+def test_custom_images_are_fitted_and_24bit(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    wide = Image.new("RGB", (300, 100), (200, 30, 30))
+    wide.save(source / "wide.png")
+    tiny = Image.new("RGBA", (32, 48), (20, 120, 220, 255))
+    tiny.save(source / "tiny.png")
+    icon = Image.new("RGBA", (64, 64), (0, 200, 100, 255))
+    icon.save(source / "icon.png")
+    (source / "eula.txt").write_text("Terms")
+    (source / "tune.mp3").write_bytes(b"ID3fake")
+
+    config = InstallerConfig(
+        game_name="Quest",
+        wizard_image=str(source / "wide.png"),
+        small_image=str(source / "tiny.png"),
+        icon_file=str(source / "icon.png"),
+        license_file=str(source / "eula.txt"),
+        music_file=str(source / "tune.mp3"),
+    )
+    assets = prepare_branding(config, tmp_path / "stage")
+    stage = tmp_path / "stage" / "assets"
+
+    with Image.open(stage / "wizard.bmp") as wizard:
+        assert wizard.mode == "RGB"
+        assert wizard.size == (404, 772)
+    with Image.open(stage / "small.bmp") as small:
+        assert small.mode == "RGB"
+        assert small.size == (256, 256)
+    assert assets.music_rel == r"assets\music.mp3"
+    assert assets.music_ext == ".mp3"
+    assert assets.license_rel == r"assets\license.txt"
+    assert (stage / "music.mp3").read_bytes() == b"ID3fake"
+    assert (stage / "license.txt").read_text() == "Terms"
+
+
+def test_ico_file_is_copied(tmp_path):
+    ico = tmp_path / "custom.ico"
+    Image.new("RGBA", (256, 256), (255, 0, 0, 255)).save(ico, format="ICO", sizes=[(16, 16), (256, 256)])
+    config = InstallerConfig(icon_file=str(ico))
+    assets = prepare_branding(config, tmp_path / "stage")
+    assert assets.icon_rel == r"assets\icon.ico"
+    assert (tmp_path / "stage" / "assets" / "icon.ico").read_bytes() == ico.read_bytes()
+
+
+def test_preview_uses_brand_color():
+    preview = load_preview(InstallerConfig(brand_color="#F43F5E"))
+    assert preview.accent == (244, 63, 94)
+    assert preview.wizard.size == (404, 772)
+    assert preview.small.size == (256, 256)
+    assert preview.icon.size == (256, 256)
+
+
+def test_broken_image_raises_asset_error(tmp_path):
+    broken = tmp_path / "broken.png"
+    broken.write_text("not an image")
+    with pytest.raises(AssetError):
+        check_image_file(broken)
+    with pytest.raises(AssetError):
+        check_image_file(tmp_path / "missing.png")
+    with pytest.raises(AssetError):
+        prepare_branding(InstallerConfig(wizard_image=str(broken)), tmp_path / "stage")
+
+
+def test_unsupported_music_is_rejected(tmp_path):
+    ogg = tmp_path / "tune.ogg"
+    ogg.write_bytes(b"OggS")
+    with pytest.raises(AssetError):
+        prepare_branding(InstallerConfig(music_file=str(ogg)), tmp_path / "stage")
+
+
+def test_invalid_color_falls_back_to_default_preview():
+    preview = load_preview(InstallerConfig(brand_color="not-a-color"))
+    assert preview.accent == (20, 184, 166)
