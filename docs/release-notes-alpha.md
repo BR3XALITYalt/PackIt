@@ -17,14 +17,16 @@ before you share it.
   Applications. Pick the file that matches your Mac architecture (`arm64` for
   Apple Silicon).
 
-All packages include Python, Tk, Pillow, PyAV and the bundled FreeArc files. You
-do not need to install Python, FreeArc or FFmpeg.
+All packages include Python, Tk, Pillow, PyAV and the bundled FreeArc files. The
+Windows packages also include the Inno Setup 6.7.4 compiler. You do not need to
+install Python, FreeArc, Inno Setup or FFmpeg.
 
 ## What it does
 
 - Five steps: Game, Compression, Artwork, Shortcuts and Build.
 - Solid compression with the bundled FreeArc 0.666 (`-m3`, `-m5` or `-m7`).
-- Installer build with Inno Setup 6.2 or newer.
+- Installer build with the bundled Inno Setup 6.7.4 compiler. You can pick a
+  newer copy on the Build step.
 - Installer icon, wizard side art, small header logo, brand color and license
   page.
 - Optional music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
@@ -38,9 +40,10 @@ do not need to install Python, FreeArc or FFmpeg.
 
 ## Before you build an installer
 
-Install Inno Setup 6.2 or newer on the same PC. PackIt looks for `ISCC.exe` and
-has a **Locate ISCC.exe...** button on the Build step. FreeArc is already inside
-the app.
+The Windows packages include the Inno Setup 6.7.4 compiler, so you can build a
+game installer without a separate Inno Setup install. To use a newer copy,
+choose its `ISCC.exe` with the **Locate ISCC.exe...** button on the Build step.
+FreeArc is already inside the app.
 
 ## Known limits in this alpha
 
@@ -51,8 +54,8 @@ the app.
   metrics.
 - The Linux AppImage and macOS app are not signed. The macOS app may need a
   right-click and **Open** the first time. The Linux and macOS builds open the
-  PackIt window, but building a game installer still needs Windows, FreeArc and
-  Inno Setup.
+  PackIt window, but building a game installer still needs Windows. These
+  packages do not include the Inno Setup compiler.
 - This alpha has not been tested on a physical Windows, Linux or macOS desktop.
   The workflow builds each package on a GitHub-hosted runner, and the automated
   test suite runs on Linux only.

@@ -229,6 +229,28 @@ def test_locate_iscc(app, tmp_path, monkeypatch):
     assert "Inno Setup ready" == app.sidebar_iscc_var.get() or "Ready" in app.iscc_status_var.get()
 
 
+def test_bundled_iscc_status_and_newer_copy(app, tmp_path, monkeypatch):
+    bundled = tmp_path / "vendor" / "inno" / "ISCC.exe"
+    bundled.parent.mkdir(parents=True)
+    bundled.write_bytes(b"MZ")
+    monkeypatch.setattr(gui, "find_bundled_iscc", lambda: bundled)
+    monkeypatch.setattr(gui, "find_iscc", lambda preferred="": bundled)
+    app.vars["iscc_path"].set("")
+    app._refresh_tools_status()
+    assert "Bundled Inno Setup" in app.iscc_status_var.get()
+    assert app.sidebar_iscc_var.get() == "Inno Setup bundled"
+    assert app.locate_btn is not None
+
+    newer = tmp_path / "newer" / "ISCC.exe"
+    newer.parent.mkdir()
+    newer.write_bytes(b"MZ")
+    monkeypatch.setattr(gui, "find_iscc", lambda preferred="": Path(preferred) if preferred else bundled)
+    app.vars["iscc_path"].set(str(newer))
+    app._refresh_tools_status()
+    assert app.iscc_status_var.get().startswith("Ready")
+    assert app.sidebar_iscc_var.get() == "Inno Setup ready"
+
+
 def test_build_success_updates_ui(app, tmp_path, game, monkeypatch):
     result_path = tmp_path / "out" / "Starlight Quest-Setup.exe"
     result = BuildResult(

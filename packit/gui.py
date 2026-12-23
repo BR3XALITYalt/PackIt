@@ -22,7 +22,7 @@ from PIL import Image, ImageTk
 
 from . import APP_NAME, __version__
 from .builder import BuildCancelled, BuildError, BuildEvent, BuildResult, build_installer, format_bytes
-from .discovery import find_bundled_tools, find_iscc
+from .discovery import find_bundled_iscc, find_bundled_tools, find_iscc
 from .icons import draw_step_icon
 from .images import AssetError, check_image_file, load_preview, make_default_icon
 from .models import (
@@ -1105,11 +1105,20 @@ class WizardApp:
         preferred = self.vars["iscc_path"].get().strip()
         iscc = find_iscc(preferred)
         if iscc is not None:
-            self.iscc_status_var.set(f"Ready: {iscc}")
+            bundled_iscc = find_bundled_iscc()
+            try:
+                using_bundled = bundled_iscc is not None and Path(iscc).resolve() == bundled_iscc.resolve()
+            except OSError:
+                using_bundled = False
+            if using_bundled:
+                self.iscc_status_var.set("Bundled Inno Setup is ready. Use Locate ISCC.exe to pick a newer copy.")
+                self.sidebar_iscc_var.set("Inno Setup bundled")
+            else:
+                self.iscc_status_var.set(f"Ready: {iscc}")
+                self.sidebar_iscc_var.set("Inno Setup ready")
             self.iscc_status_lbl.configure(fg=COLORS.on_surface_variant)
             self.iscc_mark.set_state("ok")
             self._rail_marks["iscc"].set_state("ok")
-            self.sidebar_iscc_var.set("Inno Setup ready")
             self._rail_status_labels["iscc"].configure(fg=COLORS.on_surface_variant)
         elif preferred:
             self.iscc_status_var.set(f"Not found at the selected path: {preferred}. Select ISCC.exe again.")
@@ -1119,7 +1128,7 @@ class WizardApp:
             self.sidebar_iscc_var.set("Inno Setup path invalid")
             self._rail_status_labels["iscc"].configure(fg=COLORS.error)
         else:
-            self.iscc_status_var.set("Not found. Install Inno Setup 6 or newer, then select ISCC.exe.")
+            self.iscc_status_var.set("Inno Setup compiler is missing. Restore vendor/inno, or select ISCC.exe.")
             self.iscc_status_lbl.configure(fg=COLORS.error)
             self.iscc_mark.set_state("error")
             self._rail_marks["iscc"].set_state("error")

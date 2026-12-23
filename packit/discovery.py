@@ -1,4 +1,4 @@
-"""Find the bundled FreeArc files and a local Inno Setup compiler."""
+"""Find the bundled FreeArc files and Inno Setup compiler."""
 
 from __future__ import annotations
 
@@ -28,6 +28,20 @@ def bundled_dir() -> Path:
     return app_root() / "vendor" / "freearc"
 
 
+def bundled_inno_dir() -> Path:
+    return app_root() / "vendor" / "inno"
+
+
+def find_bundled_iscc() -> Path | None:
+    """Return the bundled Inno Setup compiler, if present."""
+    folder = bundled_inno_dir()
+    for name in ("ISCC.exe", "iscc.exe"):
+        path = folder / name
+        if path.is_file():
+            return path
+    return None
+
+
 def find_arc() -> Path | None:
     """Return the bundled FreeArc console program, if present."""
     override = os.environ.get("PACKIT_ARC", "").strip()
@@ -53,6 +67,13 @@ def find_bundled_tools() -> ToolSet | None:
     if arc is None or unarc is None:
         return None
     return ToolSet(arc_exe=arc, unarc_dll=unarc)
+
+
+def _bundled_iscc_candidates() -> list[Path]:
+    if os.name != "nt":
+        return []
+    path = find_bundled_iscc()
+    return [path] if path is not None else []
 
 
 def _windows_iscc_candidates() -> list[Path]:
@@ -91,7 +112,11 @@ def _windows_iscc_candidates() -> list[Path]:
 
 
 def iscc_candidates(preferred: str = "") -> list[Path]:
-    """List Inno Setup compiler paths in the order PackIt should try them."""
+    """List Inno Setup compiler paths in the order PackIt should try them.
+
+    A selected newer copy and environment overrides come first. The bundled
+    compiler comes next, then installed copies and PATH.
+    """
     candidates: list[Path] = []
     if preferred.strip():
         candidates.append(Path(preferred.strip()).expanduser())
@@ -100,6 +125,7 @@ def iscc_candidates(preferred: str = "") -> list[Path]:
         if value:
             path = Path(value).expanduser()
             candidates.append(path / "ISCC.exe" if path.is_dir() else path)
+    candidates.extend(_bundled_iscc_candidates())
     candidates.extend(_windows_iscc_candidates())
     for name in ("ISCC.exe", "iscc"):
         found = shutil.which(name)

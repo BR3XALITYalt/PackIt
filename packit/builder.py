@@ -101,8 +101,8 @@ def resolve_tools(config: InstallerConfig) -> ToolSet:
             )
         else:
             problems.append(
-                "Inno Setup was not found. Install Inno Setup 6 or newer, or use "
-                "'Locate ISCC.exe' on the Build step."
+                "Inno Setup was not found. Restore the bundled 'vendor/inno' folder, "
+                "install Inno Setup 6 or newer, or use 'Locate ISCC.exe' on the Build step."
             )
 
     if problems:

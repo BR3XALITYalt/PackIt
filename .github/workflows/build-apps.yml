@@ -58,6 +58,7 @@ jobs:
           --name PackIt --icon build/PackIt.ico
           --hidden-import PIL._tkinter_finder
           --add-data "vendor/freearc;vendor/freearc"
+          --add-data "vendor/inno;vendor/inno"
           app.pyw
       - name: Smoke test PackIt.exe
         shell: pwsh
@@ -75,13 +76,7 @@ jobs:
       - name: Build Windows installer
         shell: pwsh
         run: |
-          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-          if (-not $iscc) {
-            choco install innosetup --no-progress -y
-            if ($LASTEXITCODE -ne 0) { throw "Inno Setup install failed with code $LASTEXITCODE." }
-            $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-          }
-          if (-not $iscc) { throw "ISCC.exe was not found." }
+          $iscc = (Resolve-Path "vendor/inno/ISCC.exe").Path
           $version = python -c "import packit; print(packit.__version__)"
           $dist = (Resolve-Path dist).Path
           $icon = (Resolve-Path build/PackIt.ico).Path

@@ -18,8 +18,9 @@ builds.
   Windows programs.
 - Python 3.10 or newer with Tkinter (the standard python.org Windows and macOS
   installers include it; on Linux install `python3-tk`).
-- Inno Setup 6.2 or newer. Tested with Inno Setup 6.2.2 and 6.7.4. PackIt looks
-  for `ISCC.exe`, and the Build step has a **Locate ISCC.exe...** button.
+- Inno Setup 6.2 or newer. The Windows app includes Inno Setup 6.7.4, so you
+  do not need a separate install. Use **Locate ISCC.exe...** on the Build step
+  to pick a newer copy.
 - FreeArc is already included in `vendor/freearc/`.
 - Audio conversion uses PyAV, which includes FFmpeg and an MP3 encoder. It is
   installed from `requirements.txt` and included in the app builds, so you do
@@ -46,8 +47,8 @@ on Linux, then builds app packages on each system with PyInstaller:
 - macOS: a `.app` bundle inside a disk image for the runner CPU architecture.
 
 The packages include Python, Tk, Pillow, PyAV and the bundled FreeArc files. The
-workflow runs on every push and pull request. You can also start it from the
-Actions tab.
+Windows packages also include the Inno Setup compiler. The workflow runs on
+every push and pull request. You can also start it from the Actions tab.
 
 To publish an alpha prerelease, push a tag such as `v1.0.0-alpha.1`. The release
 job uploads a Windows setup exe, a Windows portable exe, a Linux AppImage and a
@@ -60,11 +61,15 @@ To build the same exe on a Windows PC:
 pip install -r requirements.txt pyinstaller
 python scripts/make_icon.py build/PackIt.ico
 pyinstaller --noconfirm --clean --onefile --windowed --name PackIt `
-  --icon build/PackIt.ico --add-data "vendor/freearc;vendor/freearc" app.pyw
+  --icon build/PackIt.ico --hidden-import PIL._tkinter_finder `
+  --add-data "vendor/freearc;vendor/freearc" `
+  --add-data "vendor/inno;vendor/inno" app.pyw
 ```
 
-Inno Setup is not bundled in the exe. Install Inno Setup 6.2 or newer on the
-PC where you build installers.
+The Windows exe includes the Inno Setup compiler from `vendor/inno/`. PackIt
+uses that copy first. To use a newer Inno Setup, install it and pick its
+`ISCC.exe` with **Locate ISCC.exe...** on the Build step. The Linux and macOS
+packages do not include Inno Setup.
 
 ## The five steps
 
@@ -120,7 +125,7 @@ sign it with your own certificate.
 ```
 packit/
   models.py      project settings, validation, names, JSON save/load
-  discovery.py   finds the bundled FreeArc and a local ISCC.exe
+  discovery.py   finds the bundled FreeArc, bundled Inno Setup or a newer ISCC.exe
   freearc.py     FreeArc command lines and console progress parsing
   images.py      built-in artwork, image fitting, icon/BMP/music placement
   iss.py         generates the Inno Setup script (including extraction code)
@@ -130,6 +135,7 @@ packit/
   widgets.py     custom M3 Tk controls (buttons, fields, checks, switches)
   gui.py         the Tkinter wizard
 vendor/freearc/  FreeArc 0.666 console tool, config, unarc.dll and licenses
+vendor/inno/     Inno Setup 6.7.4 compiler files and license
 tests/           tests for the core pieces, theme contrast and the GUI flow
 app.pyw          double-click launcher
 ```
@@ -145,7 +151,9 @@ Windows MCI devices have with VBR files. The installer plays that MP3 through
 Windows MCI, so players do not need extra audio codecs.
 
 FreeArc is distributed under GPLv2; see `vendor/freearc/LICENSE.txt` and
-`vendor/freearc/GPL-2.0.txt`. PackIt itself is GPLv3 (see `LICENSE`).
+`vendor/freearc/GPL-2.0.txt`. Inno Setup is included in the Windows packages
+under its own license; see `vendor/inno/license.txt`. PackIt itself is GPLv3
+(see `LICENSE`).
 
 ## Tests
 
