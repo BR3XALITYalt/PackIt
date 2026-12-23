@@ -8,14 +8,21 @@ from packit import discovery
 REQUIRED_INNO_FILES = [
     "ISCC.exe",
     "ISCmplr.dll",
+    "ISCmplr.dll.issig",
     "ISPP.dll",
+    "ISPP.dll.issig",
     "ISPPBuiltins.iss",
     "Default.isl",
     "Setup.e32",
+    "Setup.e32.issig",
     "SetupCustomStyle.e32",
+    "SetupCustomStyle.e32.issig",
     "SetupLdr.e32",
+    "SetupLdr.e32.issig",
     "is7z.dll",
+    "is7z.dll.issig",
     "islzma.dll",
+    "islzma.dll.issig",
     "license.txt",
 ]
 
