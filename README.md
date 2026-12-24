@@ -1,4 +1,4 @@
-# <img src="docs/icon.svg" alt="PackIt! icon" width="40" height="40" align="middle"> PackIt!
+# <img src="docs/icon.svg" alt="PackIt! icon" width="40" height="40" align="top"> PackIt!
 
 PackIt! is a Python desktop app that repacks games and builds a Windows game
 installer. It compresses your game files with the bundled copy of FreeArc, then
