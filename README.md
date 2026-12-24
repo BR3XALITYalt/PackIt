@@ -34,7 +34,8 @@ responsible for what you pack, share and distribute.
 - Inno Setup 6.2 or newer. The Windows app includes Inno Setup 6.7.4, so you
   do not need a separate install. Use **Locate ISCC.exe...** on the Build step
   to pick a newer copy.
-- FreeArc is already included in `vendor/freearc/`.
+- FreeArc is already included in `vendor/freearc/`, with `srep64.exe` for the
+  Insane compression level.
 - Audio conversion uses PyAV, which includes FFmpeg and an MP3 encoder. It is
   installed from `requirements.txt` and included in the app builds, so you do
   not need a separate FFmpeg install.
@@ -96,9 +97,13 @@ scaling.
 1. On the Game step, choose the game folder and the `.exe` inside it. Add the
    title, version, publisher, install folder name and where to save the
    installer.
-2. On the Compression step, pick Fast (`-m3`), Balanced (`-m5`) or Maximum
-   (`-m7`). Each level makes one solid archive. You can also verify the archive
-   with FreeArc before you compile.
+2. On the Compression step, pick Fast (`-m3`), Balanced (`-m5`), Maximum
+   (`-m7`) or Insane (`-msrep64+lzma:512m:max`). Each level makes one solid
+   archive. Insane adds srep64 before tuned LZMA with a 512 MB dictionary for a
+   smaller archive. The step shows a RAM and time warning when you pick it: it
+   can need 6 to 8 GB of RAM, extra temporary disk space and several times
+   longer than Maximum. The installer needs about 1 GB of RAM while it unpacks
+   the game. You can also verify the archive with FreeArc before you compile.
 3. On the Artwork step, add an installer icon, tall wizard side art, a small
    header logo, brand color and a `.txt` or `.rtf` license file. You can set the
    Welcome heading and Welcome message. Leave them empty for the default text.
@@ -110,8 +115,9 @@ scaling.
    launch after install options. Players see a license page only when you add a
    license file.
 5. On the Build step, review the summary and click **Build installer**. PackIt!
-   shows the stage, percentage, and the FreeArc and Inno Setup logs. You can
-   cancel at any time. When the build finishes, click **Open output folder**.
+   shows the stage, percentage, and the FreeArc and Inno Setup logs. Use **Save
+   log...** to save the build log for a bug report. You can cancel at any time.
+   When the build finishes, click **Open output folder**.
 
 Save and open your settings as a small `.packit.json` project file from the top
 bar (or with `Ctrl+S` and `Ctrl+O`).
@@ -131,7 +137,8 @@ tools and license. It also checks GitHub for a newer release.
   checkbox controls it. Playback uses the Windows MCI player (`mciSendStringW`).
   If the music cannot play, the install continues.
 - Creates the shortcuts you selected and offers to run the game at the end.
-- Uninstalling removes the game's install folder.
+- Uninstalling removes only the game files from the archive. Extra files and
+  folders in the install folder are kept.
 - Silent installs (`/VERYSILENT`) skip music and the final launch option.
 
 The installer is not code-signed. Windows SmartScreen may warn players until you
@@ -155,7 +162,7 @@ packit/
   icons.py       outline navigation icons drawn with Pillow
   widgets.py     custom M3 Tk controls (buttons, fields, checks, switches)
   gui.py         the Tkinter wizard
-vendor/freearc/  FreeArc 0.666 console tool, config, unarc.dll and licenses
+vendor/freearc/  FreeArc 0.666 console tool, config, unarc.dll, srep64.exe and notices
 vendor/inno/     Inno Setup 6.7.4 compiler files and license
 samples/         Quality samples named by CBR bitrate, plus the source FLAC
 scripts/         Helper scripts, including MP3 sample generation
@@ -181,9 +188,10 @@ GitHub Action runs when the source or sample script changes, and converts the
 FLAC to CBR MP3 files only when needed.
 
 FreeArc is distributed under GPLv2; see `vendor/freearc/LICENSE.txt` and
-`vendor/freearc/GPL-2.0.txt`. Inno Setup is included in the Windows packages
-under its own license; see `vendor/inno/license.txt`. PackIt! itself is GPLv3
-(see `LICENSE`).
+`vendor/freearc/GPL-2.0.txt`. srep64.exe is SREP 3.93a by Bulat Ziganshin; see
+`vendor/freearc/SREP-NOTICE.txt` for the source package and license notes.
+Inno Setup is included in the Windows packages under its own license; see
+`vendor/inno/license.txt`. PackIt! itself is GPLv3 (see `LICENSE`).
 
 ## Tests
 

@@ -1,12 +1,22 @@
-# PackIt 1.1.1
+# PackIt 1.1.2
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
 
-This release makes the selected MP3 bitrate apply to MP3 files too. PackIt now
-re-encodes added MP3 files at the selected CBR bitrate instead of copying them
-unchanged. The 1.1.0 release added the bitrate choice, sample playback, the
-installer music button and the startup update notice.
+This release adds the Insane compression level. It runs srep64 before tuned
+LZMA with a 512 MB dictionary to make a smaller solid archive. When you pick
+Insane, the Compression step shows a RAM and time warning: a build can need
+6 to 8 GB of RAM, extra temporary disk space and several times longer than
+Maximum, and the installer needs about 1 GB of RAM while it unpacks the game.
+The current installer flow and tools stay the same, and other levels do not
+use srep64 or change their output.
+
+This release also adds the uninstall manifest, high display scaling fixes
+and the **Save log...** button.
+
+The 1.1.1 release made the selected MP3 bitrate apply to MP3 files too.
+The 1.1.0 release added the bitrate choice, sample playback, the installer
+music button and the startup update notice.
 
 ## Download
 
@@ -23,7 +33,8 @@ Inno Setup or FFmpeg.
 ## What it does
 
 - Five steps: Game, Compression, Artwork, Shortcuts and Build.
-- Solid compression with the bundled FreeArc 0.666 (`-m3`, `-m5` or `-m7`).
+- Solid compression with the bundled FreeArc 0.666 (`-m3`, `-m5`, `-m7` or
+  Insane: srep64 plus `lzma:512m:max`).
 - Installer build with the bundled Inno Setup 6.7.4 compiler. You can pick a
   newer copy on the Build step.
 - Installer icon, wizard side art, custom Welcome page heading and message,
@@ -43,7 +54,10 @@ Inno Setup or FFmpeg.
   and click the red crossed speaker to play music again.
 - A startup update notice appears when a newer release is available.
 - Start Menu shortcut, desktop shortcut, launch after install, extraction
-  progress and cancel.
+  progress and cancel. The Build step has a **Save log...** button for bug
+  reports.
+- Uninstalling removes only the game files from the archive. Extra files and
+  folders in the install folder are kept.
 - Save and open project files as `.packit.json`.
 - The game folder is only read. Temporary build files are removed after every
   build, including failed and cancelled builds.
@@ -59,9 +73,6 @@ FreeArc is already inside the app.
 
 - The finished game installer is not code signed. Windows SmartScreen may warn
   players until you sign it with your own certificate.
-- At high display scaling, some fixed-size parts of the window, such as the
-  navigation rail and the preview mockup, may clip. Text fields scale from font
-  metrics.
 - PackIt has not been tested on a physical Windows desktop. The workflow
   builds the Windows package on a GitHub-hosted Windows runner, and the
   automated test suite runs on Linux only.

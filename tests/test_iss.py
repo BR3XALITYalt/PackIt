@@ -1,6 +1,6 @@
 from packit.images import BrandingAssets
 from packit.iss import generate_iss
-from packit.models import InstallerConfig
+from packit.models import CompressionLevel, InstallerConfig
 
 
 def assets(**overrides) -> BrandingAssets:
@@ -48,8 +48,33 @@ def test_default_script_sections_and_names():
     assert "[Tasks]" not in text
     assert "[Run]" in text
     assert "skipifsilent" in text
-    assert 'Type: filesandordirs; Name: "{app}"' in text
+    config = base_config()
+    manifest_name = f".packit-uninstall-{config.app_id}.manifest"
+    assert "[UninstallDelete]" not in text
+    assert 'Source: "assets\\packit_manifest.txt"; DestDir: "{app}"' in text
+    assert f'DestName: "{manifest_name}"; Flags: ignoreversion hidden' in text
+    assert f"ManifestFile = '{manifest_name}';" in text
     assert "WizardResizable" not in text
+
+
+def test_insane_adds_srep_files_and_config_argument():
+    text = generate_iss(base_config(compression=CompressionLevel.INSANE), assets())
+    assert "HasSrep = True;" in text
+    assert 'Source: "assets\\arc.ini"; DestDir: "{tmp}"; Flags: dontcopy noencryption deleteafterinstall' in text
+    assert 'Source: "assets\\srep64.exe"; DestDir: "{tmp}"; Flags: dontcopy noencryption deleteafterinstall' in text
+    assert "if HasSrep then" in text
+    assert "ExtractTemporaryFile('arc.ini');" in text
+    assert "ExtractTemporaryFile('srep64.exe');" in text
+    assert "CfgArg := '-cfg' + ExpandConstant('{tmp}\\arc.ini');" in text
+    assert "'-w' + ExpandConstant('{tmp}'), CfgArg, '--', ArchivePath" in text
+
+
+def test_non_insane_does_not_ship_srep_files():
+    text = generate_iss(base_config(), assets())
+    assert "HasSrep = False;" in text
+    assert 'DestName: "arc.ini"' not in text
+    assert 'Source: "assets\\arc.ini"' not in text
+    assert 'Source: "assets\\srep64.exe"' not in text
 
 
 def test_optional_features_are_included_or_omitted():
@@ -126,11 +151,19 @@ def test_embedded_pascal_uses_clean_extraction_and_cancel():
     assert "SpeakerImage.Top := WizardForm.ClientHeight" in code
     assert "SpeakerImage.Bitmap.LoadFromFile" in code
     assert "SpeakerClick" in code
+    assert "procedure RemoveInstalledFiles;" in code
+    assert "CurUninstallStepChanged" in code
+    assert "Lines.LoadFromFile(ManifestPath)" in code
+    assert "Copy(Lines[I], 1, 2) = 'F|'" in code
+    assert "Copy(Lines[I], 1, 2) = 'D|'" in code
+    assert "DeleteFile(FullPath)" in code
+    assert "RemoveDir(FullPath)" in code
+    assert "if not FileExists(ManifestPath) then" in code
 
 
 def test_no_pascal_line_starts_with_section_bracket():
     text = generate_iss(base_config(), assets(music_rel=r"assets\music.mp3", music_ext=".mp3"))
-    allowed = {"[Setup]", "[Languages]", "[Tasks]", "[Files]", "[Icons]", "[Run]", "[UninstallDelete]", "[Code]"}
+    allowed = {"[Setup]", "[Languages]", "[Tasks]", "[Files]", "[Icons]", "[Run]", "[Code]"}
     for line in text.splitlines():
         if line.startswith("["):
             assert line in allowed, line

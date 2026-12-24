@@ -20,7 +20,13 @@ def test_compression_levels():
     assert CompressionLevel.FAST.flag == "-m3"
     assert CompressionLevel.BALANCED.flag == "-m5"
     assert CompressionLevel.MAXIMUM.flag == "-m7"
+    assert CompressionLevel.INSANE.flag == "-msrep64+lzma:512m:max"
+    assert CompressionLevel.INSANE.title == "Insane"
+    assert CompressionLevel.INSANE.uses_srep is True
+    assert CompressionLevel.MAXIMUM.uses_srep is False
     assert CompressionLevel.BALANCED.title == "Balanced"
+    assert CompressionLevel.BALANCED.badge == "-m5, solid"
+    assert CompressionLevel.INSANE.badge == "srep + LZMA, 512 MB, solid"
 
 
 def test_sanitize_file_name_cleans_windows_names():

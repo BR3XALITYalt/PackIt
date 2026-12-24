@@ -14,8 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .discovery import ToolSet, find_arc, find_iscc, find_unarc
-from .freearc import build_add_args, build_test_args, clean_log_line, parse_percent
+from .discovery import ToolSet, find_arc, find_iscc, find_srep, find_unarc
+from .freearc import SREP_ARC_INI, build_add_args, build_test_args, clean_log_line, parse_percent
 from .images import AssetError, prepare_branding
 from .iss import generate_iss
 from .models import InstallerConfig
@@ -91,6 +91,13 @@ def resolve_tools(config: InstallerConfig) -> ToolSet:
             "(Arc.exe, arc.groups, arc.ini and unarc.dll)."
         )
 
+    srep = find_srep()
+    if config.compression.uses_srep and srep is None:
+        problems.append(
+            "The bundled srep64 file is missing. Restore 'vendor/freearc/srep64.exe' "
+            "or pick another compression level."
+        )
+
     preferred = config.iscc_path.strip()
     chosen = find_iscc(preferred)
     if chosen is None or not chosen.is_file():
@@ -108,14 +115,21 @@ def resolve_tools(config: InstallerConfig) -> ToolSet:
     if problems:
         raise BuildError("\n".join(problems))
     assert arc is not None and unarc is not None
-    return ToolSet(arc_exe=arc, unarc_dll=unarc, iscc=chosen)
+    return ToolSet(arc_exe=arc, unarc_dll=unarc, iscc=chosen, srep_exe=srep)
 
 
-def _scan_game_folder(game_dir: Path) -> tuple[int, int]:
+def _scan_game_folder(game_dir: Path) -> tuple[int, int, list[str]]:
     count = 0
     total = 0
+    entries: list[str] = []
     try:
-        for root, _dirs, files in os.walk(game_dir):
+        for root, dirs, files in os.walk(game_dir):
+            dirs.sort()
+            files.sort()
+            rel_root = Path(root).relative_to(game_dir)
+            for name in dirs:
+                rel = (rel_root / name).as_posix().replace("/", "\\")
+                entries.append(f"D|{rel}")
             for name in files:
                 path = Path(root) / name
                 try:
@@ -123,9 +137,12 @@ def _scan_game_folder(game_dir: Path) -> tuple[int, int]:
                 except OSError:
                     pass
                 count += 1
+                rel = (rel_root / name).as_posix().replace("/", "\\")
+                entries.append(f"F|{rel}")
     except OSError as exc:
         raise BuildError(f"Could not read the game folder: {exc}") from exc
-    return count, total
+    entries.sort()
+    return count, total, entries
 
 
 def _run_tool(cmd: list[str], cwd: Path, on_line: Callable[[str], None],
@@ -260,17 +277,30 @@ def build_installer(
                 raise BuildError(f"{label} was not found: {path}")
         if tools.iscc is None or not Path(tools.iscc).is_file():
             raise BuildError("Inno Setup compiler (ISCC.exe) was not found.")
+        if config.compression.uses_srep:
+            if tools.srep_exe is None or not Path(tools.srep_exe).is_file():
+                raise BuildError(
+                    "Insane compression needs srep64, but it was not found. "
+                    "Restore vendor/freearc/srep64.exe or pick another compression level."
+                )
         _check_cancel(cancel_event)
 
         game_dir = Path(config.game_dir).expanduser().resolve()
         output_dir = Path(config.output_dir).expanduser().resolve()
-        file_count, source_bytes = _scan_game_folder(game_dir)
+        file_count, source_bytes, manifest_entries = _scan_game_folder(game_dir)
         if file_count == 0:
             raise BuildError("The game folder is empty. Add game files before building.")
 
         emit("log", f"Game folder: {game_dir}")
         emit("log", f"Files to compress: {file_count} ({format_bytes(source_bytes)})")
         emit("log", f"Compression: {config.compression.title} ({config.compression.flag}, solid)")
+        if config.compression.uses_srep:
+            emit(
+                "log",
+                "Warning: Insane compression uses srep64 and LZMA with a 512 MB dictionary. "
+                "It can need 6 to 8 GB of RAM, extra temporary disk space and several times "
+                "longer than Maximum.",
+            )
         emit("log", f"FreeArc: {tools.arc_exe}")
         emit("log", f"Inno Setup compiler: {tools.iscc}")
 
@@ -342,6 +372,26 @@ def build_installer(
         except AssetError as exc:
             raise BuildError(str(exc)) from exc
         shutil.copyfile(tools.unarc_dll, stage_dir / "assets" / "unarc.dll")
+        if config.compression.uses_srep:
+            assert tools.srep_exe is not None
+            try:
+                shutil.copyfile(tools.srep_exe, stage_dir / "assets" / "srep64.exe")
+                (stage_dir / "assets" / "arc.ini").write_text(
+                    SREP_ARC_INI, encoding="utf-8", newline=""
+                )
+            except OSError as exc:
+                raise BuildError(f"Could not stage the srep64 files: {exc}") from exc
+            emit("log", "Staged srep64 and arc.ini for installer extraction.")
+        manifest_path = stage_dir / "assets" / "packit_manifest.txt"
+        try:
+            manifest_path.write_text(
+                "\r\n".join(manifest_entries) + ("\r\n" if manifest_entries else ""),
+                encoding="utf-8-sig",
+                newline="",
+            )
+        except OSError as exc:
+            raise BuildError(f"Could not write the uninstall manifest: {exc}") from exc
+        emit("log", f"Uninstall manifest: {len(manifest_entries)} entries.")
         emit("log", "Prepared installer artwork, icon and wizard images.")
         if assets.music_rel:
             emit("log", "Background music is ready as MP3.")

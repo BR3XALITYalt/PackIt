@@ -40,6 +40,7 @@ class CompressionLevel(str, Enum):
     FAST = "fast"
     BALANCED = "balanced"
     MAXIMUM = "maximum"
+    INSANE = "insane"
 
     @property
     def title(self) -> str:
@@ -47,6 +48,7 @@ class CompressionLevel(str, Enum):
             "fast": "Fast",
             "balanced": "Balanced",
             "maximum": "Maximum",
+            "insane": "Insane",
         }[self.value]
 
     @property
@@ -55,6 +57,7 @@ class CompressionLevel(str, Enum):
             "fast": "Quickest build. Good when you want to ship now.",
             "balanced": "Best mix of size and speed for most games.",
             "maximum": "Smallest archive. Uses more time and memory.",
+            "insane": "Smallest archive. Uses srep plus tuned LZMA. Needs lots of RAM, disk space and time.",
         }[self.value]
 
     @property
@@ -63,7 +66,18 @@ class CompressionLevel(str, Enum):
             "fast": "-m3",
             "balanced": "-m5",
             "maximum": "-m7",
+            "insane": "-msrep64+lzma:512m:max",
         }[self.value]
+
+    @property
+    def badge(self) -> str:
+        if self is CompressionLevel.INSANE:
+            return "srep + LZMA, 512 MB, solid"
+        return f"{self.flag}, solid"
+
+    @property
+    def uses_srep(self) -> bool:
+        return self is CompressionLevel.INSANE
 
 
 def sanitize_file_name(value: str, fallback: str = "Game") -> str:

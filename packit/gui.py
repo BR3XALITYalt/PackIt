@@ -79,6 +79,17 @@ def _music_level_label(level: int) -> str:
     return f"{mp3_bitrate_for_level(level)} kbps"
 
 
+def _rail_round_points(x1: float, y1: float, x2: float, y2: float, radius: float) -> list[float]:
+    radius = max(0.0, min(radius, (x2 - x1) / 2, (y2 - y1) / 2))
+    if radius <= 0:
+        return [x1, y1, x2, y1, x2, y2, x1, y2]
+    return [
+        x1 + radius, y1, x2 - radius, y1, x2, y1, x2, y1 + radius,
+        x2, y2 - radius, x2, y2, x2 - radius, y2, x1 + radius, y2,
+        x1, y2, x1, y2 - radius, x1, y1 + radius, x1, y1,
+    ]
+
+
 class WizardApp:
     """The whole GUI. One instance lives for one root window."""
 
@@ -279,6 +290,19 @@ class WizardApp:
         return tk.Label(parent, text=text, font=font, fg=fg or COLORS.on_surface,
                         bg=bg, **kw)
 
+    @staticmethod
+    def _fit_wrap(label: tk.Label, min_wrap: int = 120) -> tk.Label:
+        """Let a packed or gridded label wrap to its allocated width."""
+        label.configure(width=1)
+
+        def adjust(event: tk.Event) -> None:
+            wrap = max(min_wrap, int(event.width))
+            if int(float(label.cget("wraplength") or 0)) != wrap:
+                label.configure(wraplength=wrap)
+
+        label.bind("<Configure>", adjust, add="+")
+        return label
+
     def _button(self, parent: tk.Misc, text: str, command: Callable[[], None], *,
                 kind: str = "filled", compact: bool = False,
                 parent_bg_color: str | None = None) -> M3Button:
@@ -320,68 +344,123 @@ class WizardApp:
         self._build_footer()
         self.content.bind_wheel()
 
+    def _ui_scale(self) -> float:
+        try:
+            scaling = float(self.root.tk.call("tk", "scaling"))
+        except (tk.TclError, ValueError):
+            scaling = 96.0 / 72.0
+        ratio = scaling / (96.0 / 72.0)
+        if ratio < 1.12:
+            return 1.0
+        return min(ratio, 2.5)
+
     def _build_rail(self) -> None:
+        scale = self._ui_scale()
+        compact_scale = min(scale, 1.4)
+        icon_scale = min(scale, 1.75)
         rail_bg = COLORS.surface_container_low
-        rail = tk.Frame(self.root, bg=rail_bg, width=RAIL_WIDTH)
+        logo_size = max(34, round(34 * min(scale, 1.55)))
+        brand_pad_x = max(14, round(14 * compact_scale))
+        brand_gap = max(7, round(7 * compact_scale))
+        title_font = tkfont.Font(root=self.root, font=self._font("title_large"))
+        brand_width = brand_pad_x * 2 + logo_size + brand_gap + title_font.measure("PackIt")
+        rail_width = max(RAIL_WIDTH, round(RAIL_WIDTH * min(scale, 1.6)), brand_width)
+        if scale > 1.0:
+            rail_width += 18
+        self.rail_width = rail_width
+
+        rail = tk.Frame(self.root, bg=rail_bg, width=rail_width)
         rail.pack(side="left", fill="y")
         rail.pack_propagate(False)
         self.rail = rail
+        self._rail_scrollbar_visible = False
+        self.rail_canvas = tk.Canvas(
+            rail, bg=rail_bg, highlightthickness=0, bd=0, width=rail_width, yscrollincrement=20,
+        )
+        self.rail_scrollbar = ttk.Scrollbar(
+            rail, orient="vertical", command=self.rail_canvas.yview, style="M3.Vertical.TScrollbar",
+        )
+        self.rail_canvas.pack(side="left", fill="both", expand=True)
+        self.rail_inner = tk.Frame(self.rail_canvas, bg=rail_bg)
+        self._rail_window = self.rail_canvas.create_window(
+            (0, 0), window=self.rail_inner, anchor="nw", width=rail_width,
+        )
+        self.rail_canvas.configure(yscrollcommand=self.rail_scrollbar.set)
+        self.rail_inner.bind("<Configure>", self._on_rail_inner_configure)
+        self.rail_canvas.bind("<Configure>", self._on_rail_canvas_configure)
 
-        brand = tk.Frame(rail, bg=rail_bg)
-        brand.pack(fill="x", padx=14, pady=(22, 16))
+        brand = tk.Frame(self.rail_inner, bg=rail_bg)
+        brand.pack(fill="x", padx=brand_pad_x,
+                   pady=(round(22 * min(scale, 1.3)), round(16 * min(scale, 1.3))))
         logo: tk.Label | tk.Canvas
         primary_rgb = tuple(int(COLORS.primary[i:i + 2], 16) for i in (1, 3, 5))
         try:
-            icon = make_default_icon(primary_rgb).resize((34, 34), Image.LANCZOS)
+            icon = make_default_icon(primary_rgb).resize((logo_size, logo_size), Image.LANCZOS)
             self._rail_logo_photo = ImageTk.PhotoImage(icon)
             logo = tk.Label(brand, image=self._rail_logo_photo, bg=rail_bg, bd=0)
             logo.pack(side="left")
         except Exception:
-            logo = tk.Canvas(brand, width=34, height=34, bg=rail_bg, highlightthickness=0)
+            logo = tk.Canvas(brand, width=logo_size, height=logo_size, bg=rail_bg, highlightthickness=0)
             logo.pack(side="left")
-            round_rect(logo, 1, 1, 33, 33, 9, fill=COLORS.primary, outline="")
-        self._label(brand, "PackIt", "title_large", bg=rail_bg).pack(side="left", padx=(7, 0))
+            round_rect(logo, 1, 1, logo_size - 1, logo_size - 1, 9, fill=COLORS.primary, outline="")
+        self._label(brand, "PackIt", "title_large", bg=rail_bg).pack(side="left", padx=(brand_gap, 0))
 
-        destinations = tk.Frame(rail, bg=rail_bg)
-        destinations.pack(fill="x", padx=6, pady=(4, 0))
+        dest_pad = max(6, round(6 * min(scale, 1.5)))
+        destinations = tk.Frame(self.rail_inner, bg=rail_bg)
+        destinations.pack(fill="x", padx=dest_pad, pady=(4, 0))
         active_font = self._font("label_medium")
         idle_font = (self.family, TYPE_SCALE["label_medium"][0], "normal")
+        label_h = max(
+            tkfont.Font(root=self.root, font=idle_font).metrics("linespace"),
+            tkfont.Font(root=self.root, font=active_font).metrics("linespace"),
+        )
+        icon_size = max(24, round(24 * icon_scale))
+        row_h = max(66, icon_size + label_h + 30)
+        row_pady = max(2, round(3 * compact_scale))
         for index, (name, key) in enumerate(zip(STEP_NAMES, STEP_KEYS)):
-            canvas = tk.Canvas(destinations, width=120, height=66, bg=rail_bg,
+            canvas = tk.Canvas(destinations, width=1, height=row_h, bg=rail_bg,
                                highlightthickness=0, bd=0, takefocus=1, cursor="hand2")
-            canvas.pack(pady=3)
-            indicator = round_rect(canvas, 24, 4, 96, 36, 16, fill=rail_bg, outline="")
-            inactive_photo = ImageTk.PhotoImage(draw_step_icon(key, COLORS.on_surface_variant, 24))
-            active_photo = ImageTk.PhotoImage(draw_step_icon(key, COLORS.primary, 24))
+            canvas.pack(fill="x", pady=row_pady)
+            inactive_photo = ImageTk.PhotoImage(draw_step_icon(key, COLORS.on_surface_variant, icon_size))
+            active_photo = ImageTk.PhotoImage(draw_step_icon(key, COLORS.primary, icon_size))
             self._rail_photos.extend((inactive_photo, active_photo))
-            icon_item = canvas.create_image(60, 20, image=inactive_photo, anchor="center")
-            label_item = canvas.create_text(60, 53, text=name, font=idle_font,
+            indicator = canvas.create_polygon(0, 0, 0, 0, 0, 0, smooth=True, splinesteps=24,
+                                              fill=rail_bg, outline="")
+            icon_item = canvas.create_image(0, 0, image=inactive_photo, anchor="center")
+            label_item = canvas.create_text(0, 0, text=name, font=idle_font,
                                             fill=COLORS.on_surface_variant, anchor="center")
-            focus_item = round_rect(canvas, 8, 1, 112, 65, 18,
-                                    fill="", outline=COLORS.primary, width=2, state="hidden")
+            focus_item = canvas.create_polygon(0, 0, 0, 0, 0, 0, smooth=True, splinesteps=24,
+                                               fill="", outline=COLORS.primary, width=2, state="hidden")
             canvas.tag_raise(focus_item)
+            item: dict[str, object] = {
+                "canvas": canvas, "indicator": indicator, "icon": icon_item, "label": label_item,
+                "focus": focus_item, "active_photo": active_photo, "inactive_photo": inactive_photo,
+                "active_font": active_font, "idle_font": idle_font, "height": row_h,
+                "icon_size": icon_size, "label_h": label_h, "icon_scale": icon_scale,
+            }
+            canvas.bind("<Configure>", lambda event, it=item: self._layout_rail_item(it, event.width))
             canvas.bind("<Button-1>", lambda _e, i=index, c=canvas: self._activate_rail(i, c))
             canvas.bind("<Return>", lambda _e, i=index, c=canvas: self._activate_rail_key(i, c))
             canvas.bind("<space>", lambda _e, i=index, c=canvas: self._activate_rail_key(i, c))
-            canvas.bind("<FocusIn>", lambda _e, item=focus_item, c=canvas: c.itemconfigure(item, state="normal"))
-            canvas.bind("<FocusOut>", lambda _e, item=focus_item, c=canvas: c.itemconfigure(item, state="hidden"))
-            self.rail_items.append({
-                "canvas": canvas, "indicator": indicator, "icon": icon_item, "label": label_item,
-                "active_photo": active_photo, "inactive_photo": inactive_photo,
-                "active_font": active_font, "idle_font": idle_font,
-            })
+            canvas.bind("<FocusIn>", lambda _e, it=focus_item, c=canvas: c.itemconfigure(it, state="normal"))
+            canvas.bind("<FocusOut>", lambda _e, it=focus_item, c=canvas: c.itemconfigure(it, state="hidden"))
+            self.rail_items.append(item)
+            self._layout_rail_item(item, rail_width - dest_pad * 2)
 
-        bottom = tk.Frame(rail, bg=rail_bg)
-        bottom.pack(side="bottom", fill="x", padx=12, pady=(0, 16))
+        bottom_pad = max(12, round(12 * compact_scale))
+        bottom = tk.Frame(self.rail_inner, bg=rail_bg)
+        bottom.pack(side="bottom", fill="x", padx=bottom_pad, pady=(8, round(16 * compact_scale)))
+        mark_size = max(16, round(16 * min(scale, 1.5)))
+        status_wrap = max(82, rail_width - bottom_pad * 2 - mark_size - 10)
         status_rows = []
         for key, var in (("iscc", self.sidebar_iscc_var), ("arc", self.sidebar_arc_var)):
             row = tk.Frame(bottom, bg=rail_bg)
-            row.pack(fill="x", pady=(0, 8))
-            mark = StatusMark(row, size=16, state="neutral", bg_color=rail_bg)
+            row.pack(fill="x", pady=(0, round(8 * min(scale, 1.3))))
+            mark = StatusMark(row, size=mark_size, state="neutral", bg_color=rail_bg)
             mark.pack(side="left", anchor="n", pady=(1, 0))
             lbl = tk.Label(row, textvariable=var, font=self._font("label_small"),
                            fg=COLORS.on_surface_variant, bg=rail_bg, justify="left",
-                           anchor="w", wraplength=82)
+                           anchor="w", wraplength=status_wrap)
             lbl.pack(side="left", fill="x", expand=True, padx=(6, 0))
             status_rows.append((key, mark, lbl))
         self._rail_marks = {key: mark for key, mark, _lbl in status_rows}
@@ -390,6 +469,78 @@ class WizardApp:
                     fg=COLORS.on_surface_variant, bg=rail_bg, anchor="w").pack(fill="x", pady=(4, 0))
         self.about_btn = self._button(bottom, "About", self._open_about, kind="text", compact=True)
         self.about_btn.pack(anchor="w", pady=(8, 0))
+        self._bind_rail_wheel()
+
+    def _on_rail_inner_configure(self, _event: tk.Event | None = None) -> None:
+        self._sync_rail_scroll()
+
+    def _on_rail_canvas_configure(self, _event: tk.Event) -> None:
+        self._sync_rail_scroll()
+
+    def _sync_rail_scroll(self) -> None:
+        canvas_w = max(1, self.rail_canvas.winfo_width())
+        canvas_h = max(1, self.rail_canvas.winfo_height())
+        required_h = self.rail_inner.winfo_reqheight()
+        needed = required_h > canvas_h + 1
+        if needed and not self._rail_scrollbar_visible:
+            self.rail_scrollbar.pack(side="right", fill="y")
+            self._rail_scrollbar_visible = True
+        elif not needed and self._rail_scrollbar_visible:
+            self.rail_scrollbar.pack_forget()
+            self._rail_scrollbar_visible = False
+            self.rail_canvas.yview_moveto(0.0)
+        window_h = max(canvas_h, required_h)
+        current_w = int(float(self.rail_canvas.itemcget(self._rail_window, "width") or 0))
+        current_h = int(float(self.rail_canvas.itemcget(self._rail_window, "height") or 0))
+        if current_w != canvas_w:
+            self.rail_canvas.itemconfigure(self._rail_window, width=canvas_w)
+        if current_h != window_h:
+            self.rail_canvas.itemconfigure(self._rail_window, height=window_h)
+        self.rail_canvas.configure(scrollregion=(0, 0, canvas_w, window_h))
+
+    def _layout_rail_item(self, item: dict[str, object], width: int) -> None:
+        canvas = item["canvas"]
+        assert isinstance(canvas, tk.Canvas)
+        width = max(int(width), 40)
+        height = int(item["height"])
+        icon_size = int(item["icon_size"])
+        label_h = int(item["label_h"])
+        icon_scale = float(item["icon_scale"])
+        cx = width / 2
+        top = 5
+        pill_h = icon_size + 12
+        pill_w = max(round(72 * min(icon_scale, 1.5)), icon_size + 32)
+        canvas.coords(item["indicator"], *_rail_round_points(
+            cx - pill_w / 2, top, cx + pill_w / 2, top + pill_h, pill_h / 2,
+        ))
+        canvas.coords(item["icon"], cx, top + pill_h / 2)
+        canvas.coords(item["label"], cx, top + pill_h + 4 + label_h / 2)
+        margin = 4
+        canvas.coords(item["focus"], *_rail_round_points(
+            margin, 2, width - margin, height - 2, min(18 * icon_scale, (height - 4) / 2),
+        ))
+
+    def _bind_rail_wheel(self) -> None:
+        def walk(widget: tk.Misc) -> None:
+            widget.bind("<MouseWheel>", self._on_rail_mousewheel, add="+")
+            widget.bind("<Button-4>", self._on_rail_mousewheel, add="+")
+            widget.bind("<Button-5>", self._on_rail_mousewheel, add="+")
+            for child in widget.winfo_children():
+                walk(child)
+
+        walk(self.rail_inner)
+
+    def _on_rail_mousewheel(self, event: tk.Event) -> str | None:
+        if self.rail_inner.winfo_reqheight() <= self.rail_canvas.winfo_height() + 1:
+            return None
+        if getattr(event, "num", None) == 4:
+            step = -1
+        elif getattr(event, "num", None) == 5:
+            step = 1
+        else:
+            step = -1 if event.delta > 0 else 1
+        self.rail_canvas.yview_scroll(step, "units")
+        return "break"
 
     def _activate_rail(self, index: int, canvas: tk.Canvas) -> None:
         canvas.focus_set()
@@ -421,7 +572,8 @@ class WizardApp:
         self.heading_lbl = self._label(titles, "", "headline", anchor="w", justify="left")
         self.heading_lbl.pack(fill="x")
         self.subheading_lbl = self._label(titles, "", "body_medium", fg=COLORS.on_surface_variant,
-                                          anchor="w", justify="left", wraplength=700)
+                                          anchor="w", justify="left", wraplength=320)
+        self._fit_wrap(self.subheading_lbl)
         self.subheading_lbl.pack(fill="x", pady=(1, 0))
 
         actions = tk.Frame(top, bg=COLORS.surface)
@@ -438,8 +590,9 @@ class WizardApp:
         body.pack(fill="x", padx=SPACE["lg"], pady=SPACE["sm"])
         self.update_notice_lbl = self._label(
             body, "", "body_medium", fg=COLORS.on_primary_container, bg=bg,
-            textvariable=self.update_notice_var, justify="left", anchor="w", wraplength=620,
+            textvariable=self.update_notice_var, justify="left", anchor="w", wraplength=260,
         )
+        self._fit_wrap(self.update_notice_lbl)
         self.update_notice_lbl.pack(side="left", fill="x", expand=True)
         self.update_notice_dismiss_btn = self._button(
             body, "Dismiss", self._dismiss_update_notice, kind="text", compact=True,
@@ -518,15 +671,19 @@ class WizardApp:
         body.pack(fill="x", padx=SPACE["lg"], pady=SPACE["md"])
         self._label(body, "Installer file", "label_medium", fg=COLORS.primary,
                     bg=COLORS.surface_container_low).pack(anchor="w")
-        self._label(body, textvariable=self.installer_preview_var, role="body_large",
-                    bg=COLORS.surface_container_low, justify="left", anchor="w",
-                    wraplength=900, font=(self.family, TYPE_SCALE["body_large"][0], "bold")).pack(anchor="w", pady=(1, 2))
-        self._label(
+        preview_lbl = self._label(body, textvariable=self.installer_preview_var, role="body_large",
+                                  bg=COLORS.surface_container_low, justify="left", anchor="w",
+                                  wraplength=320, font=(self.family, TYPE_SCALE["body_large"][0], "bold"))
+        self._fit_wrap(preview_lbl)
+        preview_lbl.pack(fill="x", anchor="w", pady=(1, 2))
+        panel_note = self._label(
             body,
             "The game folder is only read. PackIt builds in a temporary folder and removes it after every build.",
             "body_small", fg=COLORS.on_surface_variant, bg=COLORS.surface_container_low,
-            justify="left", anchor="w", wraplength=900,
-        ).pack(anchor="w")
+            justify="left", anchor="w", wraplength=320,
+        )
+        self._fit_wrap(panel_note)
+        panel_note.pack(fill="x", anchor="w")
 
     def _mark_folder_touched(self) -> None:
         self._folder_touched = True
@@ -618,7 +775,7 @@ class WizardApp:
         for index, level in enumerate(levels):
             current = self.vars["compression"].get()
             row = M3RadioRow(
-                panel, level.value, level.title, level.description, f"{level.flag}, solid",
+                panel, level.value, level.title, level.description, level.badge,
                 command=self._select_level, selected=level.value == current,
                 recommended=level is CompressionLevel.BALANCED,
                 font=self._font("title_medium"), desc_font=self._font("body_small"),
@@ -629,21 +786,34 @@ class WizardApp:
                 tk.Frame(panel, bg=COLORS.outline_variant, height=1).pack(fill="x", padx=SPACE["lg"])
             self.level_cards[level.value] = row
 
-        self._label(
+        self.insane_warning = self._label(
+            page,
+            "Insane uses srep64 plus LZMA with a 512 MB dictionary. A build can need 6 to 8 GB of RAM, "
+            "extra temporary disk space and several times longer than Maximum. The installer needs "
+            "about 1 GB of RAM while it unpacks the game.",
+            "body_small", fg=COLORS.on_warning_container, bg=COLORS.warning_container,
+            justify="left", anchor="w", wraplength=320, padx=12, pady=8,
+        )
+        self._fit_wrap(self.insane_warning)
+
+        compression_note = self._label(
             page,
             "FreeArc stores the whole game folder in one solid archive, and nothing in the folder changes. "
             "Inno Setup then wraps that archive in a Windows installer with your branding and music. "
             "PackIt removes its temporary build folder after every build, including failed and cancelled builds.",
-            "body_medium", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=900,
-        ).pack(fill="x", pady=(16, 10))
+            "body_medium", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=320,
+        )
+        self._fit_wrap(compression_note)
+        compression_note.pack(fill="x", pady=(16, 10))
         self.verify_check = M3Check(
             page, "Check the archive with FreeArc before compiling", self.bools["verify_archive"],
             description="Adds a short verification pass and catches damaged archives before Inno Setup runs.",
             bg_color=COLORS.surface, hover_bg=COLORS.surface_container_low,
             font=self._font("body_medium"), desc_font=self._font("body_small"),
-            padx=0, pady=4, wraplength=860,
+            padx=0, pady=4, wraplength=320,
         )
         self.verify_check.pack(fill="x")
+        self._refresh_level_cards()
 
     def _select_level(self, value: str) -> None:
         self.vars["compression"].set(value)
@@ -655,6 +825,13 @@ class WizardApp:
         selected = self.vars["compression"].get()
         for value, row in self.level_cards.items():
             row.set_selected(value == selected)
+        warning = getattr(self, "insane_warning", None)
+        if warning is not None:
+            if selected == CompressionLevel.INSANE.value:
+                if not warning.winfo_manager():
+                    warning.pack(fill="x", pady=(12, 0), before=self.verify_check)
+            else:
+                warning.pack_forget()
 
     # ------------------------------------------------------------------ page 2: branding & music
 
@@ -668,6 +845,43 @@ class WizardApp:
         right.grid(row=0, column=1, sticky="nsew")
         self._build_branding_form(left)
         self._build_preview(right)
+        self._branding_left = left
+        self._branding_right = right
+        self._branding_stacked = False
+        page.bind("<Configure>", self._layout_branding_page)
+
+    def _layout_branding_page(self, event: tk.Event) -> None:
+        if not hasattr(self, "_branding_left"):
+            return
+        width = int(event.width)
+        if width <= 1:
+            return
+        required = self._branding_left.winfo_reqwidth() + self._branding_right.winfo_reqwidth() + 24
+        stacked = width < required
+        if stacked == self._branding_stacked:
+            return
+        self._branding_stacked = stacked
+        page = self.pages[2]
+        if stacked:
+            page.rowconfigure(0, weight=0)
+            page.rowconfigure(1, weight=0)
+            page.columnconfigure(1, weight=0, minsize=0)
+            self._branding_left.grid_configure(
+                row=0, column=0, columnspan=2, sticky="nsew", padx=0, pady=(0, 16),
+            )
+            self._branding_right.grid_configure(
+                row=1, column=0, columnspan=2, sticky="nw", padx=0, pady=0,
+            )
+        else:
+            page.rowconfigure(0, weight=1)
+            page.rowconfigure(1, weight=0)
+            page.columnconfigure(1, weight=0, minsize=344)
+            self._branding_left.grid_configure(
+                row=0, column=0, columnspan=1, sticky="nsew", padx=(0, 24), pady=0,
+            )
+            self._branding_right.grid_configure(
+                row=0, column=1, columnspan=1, sticky="nsew", padx=0, pady=0,
+            )
 
     def _asset_row(self, parent: tk.Frame, title: str, var_name: str,
                    browse_cmd: Callable[[], None]) -> M3TextField:
@@ -758,7 +972,7 @@ class WizardApp:
         self._label(left, "Music", "title_medium").pack(anchor="w")
         self._label(
             left, "Choose an audio file. PackIt converts it to MP3 for the Welcome page.",
-            "body_small", fg=COLORS.on_surface_variant, anchor="w",
+            "body_small", fg=COLORS.on_surface_variant, anchor="w", wraplength=470,
         ).pack(anchor="w", pady=(2, 6))
         self._asset_row(left, "Music file", "music_file", lambda: self._pick_asset("music_file", "Choose background music", [
             ("Audio files", "*.mp3 *.wav *.ogg *.flac *.m4a *.aac *.wma *.opus *.aiff *.aif *.mka"),
@@ -862,12 +1076,12 @@ class WizardApp:
         self.preview_title = tk.Label(
             text_area, text="Welcome to Your Game Setup Wizard",
             font=(self.family, -13, "bold"), fg=text_color, bg=white,
-            justify="left", anchor="w", wraplength=182,
+            justify="left", anchor="w", wraplength=178,
         )
         self.preview_title.pack(anchor="w")
         self.preview_body = tk.Label(
             text_area, text="", font=(self.family, -10), fg=text_color, bg=white,
-            justify="left", anchor="w", wraplength=182,
+            justify="left", anchor="w", wraplength=178,
         )
         self.preview_body.pack(anchor="w", pady=(6, 0))
 
@@ -1162,7 +1376,7 @@ class WizardApp:
                 panel, title, self.bools[key], description=description,
                 bg_color=COLORS.surface_container_low, hover_bg=COLORS.surface_container_high,
                 font=self._font("title_small"), desc_font=self._font("body_small"),
-                padx=14, pady=12, wraplength=820,
+                padx=14, pady=12, wraplength=320,
             )
             check.pack(fill="x")
             if index < len(options) - 1:
@@ -1171,13 +1385,15 @@ class WizardApp:
         notes = tk.Frame(page, bg=COLORS.surface)
         notes.pack(fill="x", pady=(16, 0))
         self._label(notes, "What setup does", "title_medium").pack(anchor="w")
-        self._label(
+        shortcuts_note = self._label(
             notes,
             "Setup installs to Program Files by default and asks for administrator rights. "
-            "Players can pick another folder. Uninstalling removes the install folder. "
+            "Players can pick another folder. Uninstalling removes the files from the game archive and keeps extra files. "
             "The license page appears only when you add a license file.",
-            "body_medium", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=900,
-        ).pack(fill="x", pady=(4, 0))
+            "body_medium", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=320,
+        )
+        self._fit_wrap(shortcuts_note)
+        shortcuts_note.pack(fill="x", pady=(4, 0))
 
     # ------------------------------------------------------------------ page 4: build
 
@@ -1213,20 +1429,20 @@ class WizardApp:
         self._label(tools, "Inno Setup", "label_large").grid(row=1, column=0, sticky="w", padx=(0, 8))
         self.iscc_mark = StatusMark(tools, size=18, state="neutral")
         self.iscc_mark.grid(row=1, column=1, sticky="w", padx=(0, 6), pady=(0, 2))
-        self.iscc_status_lbl = self._label(
+        self.iscc_status_lbl = self._fit_wrap(self._label(
             tools, "", "body_small", fg=COLORS.on_surface_variant, justify="left", anchor="w",
-            wraplength=560, textvariable=self.iscc_status_var,
-        )
+            wraplength=260, textvariable=self.iscc_status_var,
+        ))
         self.iscc_status_lbl.grid(row=1, column=2, sticky="ew", pady=(0, 2))
         self.locate_btn = self._button(tools, "Locate ISCC.exe...", self._on_locate_iscc, kind="outlined", compact=True)
         self.locate_btn.grid(row=1, column=3, sticky="e", padx=(8, 0), pady=(0, 2))
         self._label(tools, "FreeArc", "label_large").grid(row=2, column=0, sticky="w", padx=(0, 8))
         self.arc_mark = StatusMark(tools, size=18, state="neutral")
         self.arc_mark.grid(row=2, column=1, sticky="w", padx=(0, 6))
-        self.arc_status_lbl = self._label(
+        self.arc_status_lbl = self._fit_wrap(self._label(
             tools, "", "body_small", fg=COLORS.on_surface_variant, justify="left", anchor="w",
-            wraplength=620, textvariable=self.arc_status_var,
-        )
+            wraplength=300, textvariable=self.arc_status_var,
+        ))
         self.arc_status_lbl.grid(row=2, column=2, columnspan=2, sticky="ew")
 
         progress_head = tk.Frame(page, bg=COLORS.surface)
@@ -1246,12 +1462,16 @@ class WizardApp:
         log_header = tk.Frame(page, bg=COLORS.surface)
         log_header.pack(fill="x", pady=(0, 4))
         self._label(log_header, "Build log", "label_medium", fg=COLORS.on_surface_variant).pack(side="left")
+        self.save_log_btn = self._button(
+            log_header, "Save log...", self._on_save_build_log, kind="text", compact=True,
+        )
+        self.save_log_btn.pack(side="right")
 
         log_frame = tk.Frame(page, bg=COLORS.surface_container_lowest, highlightthickness=1,
                              highlightbackground=COLORS.outline_variant, bd=0)
         log_frame.pack(fill="x")
         self.log_text = tk.Text(
-            log_frame, height=5, wrap="word", state="disabled", bg=COLORS.surface_container_lowest,
+            log_frame, width=1, height=5, wrap="word", state="disabled", bg=COLORS.surface_container_lowest,
             fg=COLORS.on_surface, font=(self.mono_family, 9), relief="flat", bd=0, padx=12, pady=8,
             insertbackground=COLORS.on_surface, selectbackground=COLORS.secondary_container,
             selectforeground=COLORS.on_secondary_container, highlightthickness=0,
@@ -1275,8 +1495,9 @@ class WizardApp:
         self.result_mark.pack(side="left", anchor="n", padx=(12, 0), pady=12)
         self.result_msg_lbl = tk.Label(
             self.result_frame, text="", font=self._font("body_medium"), fg=COLORS.on_primary_container,
-            bg=COLORS.primary_container, justify="left", anchor="w", wraplength=620,
+            bg=COLORS.primary_container, justify="left", anchor="w", wraplength=320,
         )
+        self._fit_wrap(self.result_msg_lbl)
         self.result_msg_lbl.pack(side="left", fill="x", expand=True, padx=(8, 12), pady=10)
         self.open_folder_btn = self._button(
             self.result_frame, "Open output folder", self._open_output_folder, kind="outlined",
@@ -1305,7 +1526,7 @@ class WizardApp:
             shortcuts.append("Launch after install")
         self.summary_vars["game"].set(config.display_name)
         self.summary_vars["version"].set(config.version or "(not set)")
-        self.summary_vars["compression"].set(f"{config.compression.title}, {config.compression.flag}, solid")
+        self.summary_vars["compression"].set(f"{config.compression.title}, {config.compression.badge}")
         self.summary_vars["music"].set(Path(config.music_file).name if config.music_file else "None")
         self.summary_vars["installer"].set(config.installer_filename)
         self.summary_vars["shortcuts"].set(", ".join(shortcuts) if shortcuts else "None")
@@ -1630,6 +1851,34 @@ class WizardApp:
         self.log_text.delete("1.0", "end")
         self.log_text.insert("end", "No build output yet.\n", ("muted",))
         self.log_text.configure(state="disabled")
+
+    def _on_save_build_log(self) -> None:
+        initial_dir = str(Path.home())
+        try:
+            output_dir = Path(self.vars["output_dir"].get().strip()).expanduser()
+            if output_dir.is_dir():
+                initial_dir = str(output_dir)
+        except (OSError, KeyError):
+            pass
+        chosen = filedialog.asksaveasfilename(
+            parent=self.root, title="Save build log", initialdir=initial_dir,
+            initialfile="packit-build.log", defaultextension=".log",
+            filetypes=[("Log files", "*.log"), ("Text files", "*.txt"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        target = Path(chosen)
+        text = self.log_text.get("1.0", "end-1c")
+        if not text.endswith("\n"):
+            text += "\n"
+        try:
+            target.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            messagebox.showerror(
+                "Could not save build log", f"The build log could not be saved.\n\n{exc}", parent=self.root,
+            )
+            return
+        self._append_log(f"Build log saved: {target}", "ok")
 
     def _append_log(self, text: str, tag: str | None = None) -> None:
         if not hasattr(self, "log_text"):

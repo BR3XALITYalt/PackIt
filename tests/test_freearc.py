@@ -7,6 +7,11 @@ def test_build_add_args_is_solid_and_relative():
     assert args == ["/tools/Arc.exe", "a", "-m7", "-s", "-r", "/tmp/stage/payload.arc", "*"]
 
 
+def test_build_add_args_insane_uses_srep_and_lzma():
+    args = build_add_args("Arc.exe", "payload.arc", CompressionLevel.INSANE)
+    assert args == ["Arc.exe", "a", "-msrep64+lzma:512m:max", "-s", "-r", "payload.arc", "*"]
+
+
 def test_build_test_args():
     assert build_test_args("Arc.exe", "payload.arc") == ["Arc.exe", "t", "--", "payload.arc"]
 

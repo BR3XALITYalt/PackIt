@@ -14,6 +14,7 @@ class ToolSet:
     arc_exe: Path
     unarc_dll: Path
     iscc: Path | None = None
+    srep_exe: Path | None = None
     arc_version: str = "0.666"
 
 
@@ -59,6 +60,20 @@ def find_arc() -> Path | None:
 def find_unarc() -> Path | None:
     path = bundled_dir() / "unarc.dll"
     return path if path.is_file() else None
+
+
+def find_srep() -> Path | None:
+    """Return the bundled srep64 preprocessor, if present."""
+    override = os.environ.get("PACKIT_SREP", "").strip()
+    candidates: list[Path] = []
+    if override:
+        candidates.append(Path(override).expanduser())
+    folder = bundled_dir()
+    candidates.extend([folder / "srep64.exe", folder / "srep64"])
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
 
 
 def find_bundled_tools() -> ToolSet | None:

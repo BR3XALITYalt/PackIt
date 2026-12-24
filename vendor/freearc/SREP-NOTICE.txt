@@ -1,0 +1,22 @@
+SREP 3.93a (srep64.exe)
+=======================
+
+srep64.exe is the Windows x64 build of SREP 3.93a beta (October 11, 2014),
+a huge-dictionary LZ77 preprocessor by Bulat Ziganshin. It comes from the
+official srep393a.zip package on the FreeArc research page (archived copy:
+https://web.archive.org/web/20160313094057/http://freearc.org/download/research/srep393a.zip).
+
+PackIt uses it as an external compressor for FreeArc at the Insane
+compression level. The FreeArc config section is:
+
+  [External compressor:srep64]
+  header = 0
+  packcmd = srep64 $$arcdatafile$$.tmp $$arcpackedfile$$.tmp
+  unpackcmd = srep64 -d $$arcpackedfile$$.tmp $$arcdatafile$$.tmp
+
+License note: the SREP source files in the package carry the notice
+"Copyright (C) 2009-2014 Bulat Ziganshin. All rights reserved." and mention
+a commercial license for the source code. The package includes the source
+(srep393a.zip), but its redistribution terms are not stated in the readme.
+Check the terms with the author before you publish a public release that
+includes srep64.exe.

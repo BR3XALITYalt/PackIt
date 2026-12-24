@@ -131,6 +131,88 @@ def test_no_verify_and_no_music_and_no_shortcuts(tmp_path, game, fake_tools):
     assert "Testing archive" not in logs
 
 
+def test_build_writes_uninstall_manifest(tmp_path, game, fake_tools):
+    (game / "data" / "empty").mkdir()
+    (game / "café notes.txt").write_text("keep", encoding="utf-8")
+    captured = tmp_path / "captured_manifest.txt"
+    iscc = write_script(
+        tmp_path / "capture-iscc",
+        f"""
+cp assets/packit_manifest.txt "{captured}"
+mkdir -p output
+printf 'fake-installer' > output/Setup.exe
+printf 'Successful compile (0.1 sec).\\n'
+exit 0
+""",
+    )
+    tools = ToolSet(arc_exe=fake_tools.arc_exe, unarc_dll=fake_tools.unarc_dll, iscc=iscc)
+    work_root = tmp_path / "work"
+    work_root.mkdir()
+
+    build_installer(make_config(tmp_path, game), tools=tools, work_root=work_root)
+
+    raw = captured.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    lines = raw.decode("utf-8-sig").splitlines()
+    assert "D|data" in lines
+    assert "D|data\\empty" in lines
+    assert "F|run.exe" in lines
+    assert "F|data\\blob.bin" in lines
+    assert "F|café notes.txt" in lines
+    assert all(line.startswith(("D|", "F|")) for line in lines)
+    assert list(work_root.iterdir()) == []
+
+
+def test_insane_stages_srep_files_and_logs_warning(tmp_path, game, fake_tools):
+    captured_ini = tmp_path / "captured_arc.ini"
+    captured_srep = tmp_path / "captured_srep64.exe"
+    iscc = write_script(
+        tmp_path / "capture-iscc",
+        f"""
+cp assets/arc.ini "{captured_ini}"
+cp assets/srep64.exe "{captured_srep}"
+mkdir -p output
+printf 'fake-installer' > output/Setup.exe
+printf 'Successful compile (0.1 sec).\\n'
+exit 0
+""",
+    )
+    srep = tmp_path / "srep64.exe"
+    srep.write_bytes(b"fake-srep64")
+    tools = ToolSet(
+        arc_exe=fake_tools.arc_exe, unarc_dll=fake_tools.unarc_dll, iscc=iscc, srep_exe=srep,
+    )
+    work_root = tmp_path / "work"
+    work_root.mkdir()
+    events = []
+    config = make_config(tmp_path, game, compression=CompressionLevel.INSANE)
+
+    result = build_installer(config, on_event=events.append, tools=tools, work_root=work_root)
+
+    assert result.installer_path.is_file()
+    assert captured_srep.read_bytes() == b"fake-srep64"
+    ini = captured_ini.read_text(encoding="utf-8")
+    assert "[External compressor:srep64]" in ini
+    assert "packcmd = srep64 $$arcdatafile$$.tmp $$arcpackedfile$$.tmp" in ini
+    assert "unpackcmd = srep64 -d $$arcpackedfile$$.tmp $$arcdatafile$$.tmp" in ini
+    logs = "\n".join(event.message for event in events if event.kind == "log")
+    assert "-msrep64+lzma:512m:max" in logs
+    assert "Warning: Insane compression" in logs
+    assert "6 to 8 GB of RAM" in logs
+    assert "Staged srep64 and arc.ini" in logs
+    assert list(work_root.iterdir()) == []
+
+
+def test_insane_without_srep_fails_before_staging(tmp_path, game, fake_tools):
+    work_root = tmp_path / "work"
+    work_root.mkdir()
+    config = make_config(tmp_path, game, compression=CompressionLevel.INSANE)
+    with pytest.raises(BuildError) as info:
+        build_installer(config, tools=fake_tools, work_root=work_root)
+    assert "Insane compression needs srep64" in str(info.value)
+    assert list(work_root.iterdir()) == []
+
+
 def test_failed_compress_cleans_stage(tmp_path, game):
     work_root = tmp_path / "work"
     work_root.mkdir()

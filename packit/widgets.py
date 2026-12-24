@@ -333,7 +333,7 @@ class M3TextArea(tk.Frame):
         )
         self.label.pack(fill="x", padx=12, pady=(8, 0))
         self.text = tk.Text(
-            self.box, height=height, wrap="word", font=self._font,
+            self.box, width=1, height=height, wrap="word", font=self._font,
             bg=COLORS.surface_container_highest, fg=COLORS.on_surface,
             insertbackground=COLORS.primary, selectbackground=COLORS.primary,
             selectforeground=COLORS.on_primary, relief="flat", bd=0,
@@ -346,13 +346,24 @@ class M3TextArea(tk.Frame):
         self.text.bind("<FocusIn>", self._on_focus_in)
         self.text.bind("<FocusOut>", self._on_focus_out)
         self.helper_lbl: tk.Label | None = None
+        self._helper_wrap = 200
         if helper:
             self.helper_lbl = tk.Label(
                 self, text=helper, font=self._helper_font, fg=COLORS.on_surface_variant,
-                bg=self._parent_bg, justify="left", anchor="w", wraplength=460,
+                bg=self._parent_bg, justify="left", anchor="w", width=1,
+                wraplength=self._helper_wrap,
             )
             self.helper_lbl.pack(fill="x", pady=(4, 0))
+            self.bind("<Configure>", self._on_frame_configure)
         variable.trace_add("write", self._on_var)
+
+    def _on_frame_configure(self, event: tk.Event) -> None:
+        if self.helper_lbl is None:
+            return
+        wrap = max(80, int(event.width))
+        if wrap != self._helper_wrap:
+            self._helper_wrap = wrap
+            self.helper_lbl.configure(wraplength=wrap)
 
     def _on_modified(self, _event: tk.Event) -> None:
         if self._syncing or not self.text.edit_modified():
@@ -453,7 +464,8 @@ class M3TextField(tk.Frame):
             self._helper_wrap = initial_wrap
             self.helper_lbl = tk.Label(self, text=helper, font=self._helper_font,
                                        fg=COLORS.on_surface_variant, bg=self._parent_bg,
-                                       justify="left", anchor="w", wraplength=initial_wrap)
+                                       justify="left", anchor="w", width=1,
+                                       wraplength=initial_wrap)
             self.helper_lbl.pack(fill="x", padx=(self._label_x, 0), pady=(self._helper_gap, 0))
             self.bind("<Configure>", self._on_frame_configure)
 
@@ -535,8 +547,9 @@ class M3Check(tk.Frame):
         if description:
             self.desc_lbl = tk.Label(texts, text=description, font=self._desc_font,
                                      fg=COLORS.on_surface_variant, bg=self._bg,
-                                     anchor="w", justify="left", wraplength=wraplength)
-            self.desc_lbl.pack(anchor="w", pady=(1, 0))
+                                     anchor="w", justify="left", width=1, wraplength=wraplength)
+            self.desc_lbl.pack(fill="x", pady=(1, 0))
+            texts.bind("<Configure>", self._on_texts_configure)
         self._texts = texts
         for widget in (self, self.box, texts, self.title_lbl, *([] if self.desc_lbl is None else [self.desc_lbl])):
             widget.bind("<Button-1>", self._on_click)
@@ -548,6 +561,12 @@ class M3Check(tk.Frame):
         self.box.bind("<FocusOut>", lambda _e: self._draw())
         self._trace = variable.trace_add("write", lambda *_a: self._draw())
         self._draw()
+
+    def _on_texts_configure(self, event: tk.Event) -> None:
+        if self.desc_lbl is not None:
+            wrap = max(80, int(event.width))
+            if int(float(self.desc_lbl.cget("wraplength"))) != wrap:
+                self.desc_lbl.configure(wraplength=wrap)
 
     def _set_hover(self, hover: bool) -> None:
         if self._hover == hover:

@@ -510,6 +510,23 @@ def test_custom_controls_respond_to_keyboard(app, tmp_path, game):
     assert app.color_hex_lbl.cget("text") == "#F43F5E"
 
 
+def test_insane_warning_shows_only_for_insane_level(app):
+    app._show_step(1)
+    app.root.update()
+    assert app.insane_warning.winfo_manager() == ""
+
+    app._select_level(CompressionLevel.INSANE.value)
+    app.root.update()
+    assert app.insane_warning.winfo_manager() == "pack"
+    assert "6 to 8 GB of RAM" in app.insane_warning.cget("text")
+    assert "srep64" in app.insane_warning.cget("text")
+    assert app.level_cards[CompressionLevel.INSANE.value]._selected is True
+
+    app._select_level(CompressionLevel.BALANCED.value)
+    app.root.update()
+    assert app.insane_warning.winfo_manager() == ""
+
+
 def test_focus_sets_visible_ring_state(app):
     app.next_btn.focus_force()
     app.root.update()
@@ -687,6 +704,93 @@ def test_startup_update_check_stays_quiet(app, monkeypatch):
     app._start_startup_update_check()
     assert wait_until(app.root, lambda: app._startup_update_queue is None)
     assert app.update_notice.winfo_manager() == ""
+
+
+def test_save_build_log_button_writes_log(app, tmp_path, monkeypatch):
+    target = tmp_path / "build.log"
+    asked = []
+
+    def fake_save(**kwargs):
+        asked.append(kwargs)
+        return str(target)
+
+    monkeypatch.setattr(gui.filedialog, "asksaveasfilename", fake_save)
+    app._show_step(4)
+    app._append_log("Line one")
+    app._append_log("Line two", "err")
+    assert app.save_log_btn.winfo_manager() == "pack"
+    app.save_log_btn.invoke()
+
+    assert target.is_file()
+    text = target.read_text(encoding="utf-8")
+    assert "Line one" in text
+    assert "Line two" in text
+    assert asked and asked[0]["initialfile"] == "packit-build.log"
+    assert "Build log saved:" in app.log_text.get("1.0", "end")
+
+
+def test_save_build_log_cancel_does_nothing(app, monkeypatch):
+    monkeypatch.setattr(gui.filedialog, "asksaveasfilename", lambda **kw: "")
+    before = app.log_text.get("1.0", "end-1c")
+    app.save_log_btn.invoke()
+    assert app.log_text.get("1.0", "end-1c") == before
+
+
+def test_rail_and_preview_fit_at_high_scaling():
+    base_scaling = 96.0 / 72.0
+    for factor in (1.5, 2.0):
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            pytest.skip(f"Tk display is not available: {exc}")
+        old_scaling = float(root.tk.call("tk", "scaling"))
+        application = None
+        try:
+            root.tk.call("tk", "scaling", base_scaling * factor)
+            root.geometry("1180x800+0+0")
+            application = WizardApp(root, startup_update_check=False)
+            pump(root, rounds=6, delay=0.04)
+
+            for item in application.rail_items:
+                canvas = item["canvas"]
+                bbox = canvas.bbox("all")
+                assert bbox is not None
+                assert bbox[0] >= 0 and bbox[1] >= 0
+                assert bbox[2] <= canvas.winfo_width() + 1
+                assert bbox[3] <= canvas.winfo_height() + 1
+
+            application._show_step(2)
+            pump(root, rounds=6, delay=0.04)
+            page = application.pages[2]
+            assert page.winfo_reqwidth() <= application.content.canvas.winfo_width() + 4
+            preview = application.preview_window_title.master.master
+            assert preview.winfo_rootx() + preview.winfo_width() <= page.winfo_rootx() + page.winfo_width() + 1
+            assert application.preview_title.winfo_width() >= application.preview_title.winfo_reqwidth()
+            assert application.preview_body.winfo_width() >= application.preview_body.winfo_reqwidth()
+
+            if factor >= 2.0:
+                assert application.rail.winfo_width() > 132
+                assert application._rail_scrollbar_visible is True
+                assert application.rail_inner.winfo_reqheight() > application.rail_canvas.winfo_height()
+                assert application._branding_stacked is True
+                application.rail_canvas.yview_moveto(1.0)
+                root.update()
+                assert application.rail_canvas.yview()[1] > 0.99
+
+            application._show_step(0)
+            pump(root, rounds=4, delay=0.03)
+            assert application.pages[0].winfo_reqwidth() <= application.content.canvas.winfo_width() + 4
+        finally:
+            if application is not None:
+                try:
+                    application._destroy_now()
+                except tk.TclError:
+                    pass
+            try:
+                root.tk.call("tk", "scaling", old_scaling)
+                root.destroy()
+            except tk.TclError:
+                pass
 
 
 def test_ui_copy_avoids_slop_patterns():
