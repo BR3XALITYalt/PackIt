@@ -1,12 +1,18 @@
-# PackIt 1.1.3
+# PackIt 1.1.4
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
 
-This release lets the installer icon and the small header logo come from the
-game executable. On the Artwork step, click **Use game .exe** for either field.
-PackIt reads the largest and deepest icon in the .exe and fits it to the icon
-or header logo. You can also pick an .exe with **Browse...**.
+This release fixes a bug in 1.1.3. FreeArc 0.666 rejected the srep64 section
+in `arc.ini` because it had a `header` line that FreeArc does not support.
+That warning made every build fail, even Maximum, after the archive was made.
+The line is removed from the app config and from the installer's unarc.dll
+config, so builds complete again.
+
+The 1.1.3 release lets the installer icon and the small header logo come from
+the game executable. On the Artwork step, click **Use game .exe** for either
+field. PackIt reads the largest and deepest icon in the .exe and fits it to
+the icon or header logo. You can also pick an .exe with **Browse...**.
 
 The 1.1.2 release added the Insane compression level. It runs srep64 before
 tuned LZMA with a 512 MB dictionary to make a smaller solid archive, and it

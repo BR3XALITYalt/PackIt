@@ -12,7 +12,6 @@ _PERCENT_RE = re.compile(r"(\d{1,3})%")
 # Minimal FreeArc config for the installer's unarc.dll when the archive uses srep.
 SREP_ARC_INI = (
     "[External compressor:srep64]\r\n"
-    "header = 0\r\n"
     "packcmd = srep64 $$arcdatafile$$.tmp $$arcpackedfile$$.tmp\r\n"
     "unpackcmd = srep64 -d $$arcpackedfile$$.tmp $$arcdatafile$$.tmp\r\n"
 )

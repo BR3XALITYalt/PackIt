@@ -10,7 +10,6 @@ PackIt uses it as an external compressor for FreeArc at the Insane
 compression level. The FreeArc config section is:
 
   [External compressor:srep64]
-  header = 0
   packcmd = srep64 $$arcdatafile$$.tmp $$arcpackedfile$$.tmp
   unpackcmd = srep64 -d $$arcpackedfile$$.tmp $$arcdatafile$$.tmp
 
