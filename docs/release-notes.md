@@ -1,7 +1,11 @@
-# PackIt 1.0.0
+# PackIt 1.0.1
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
+
+This release adds a zipper to the PackIt icon and updates the README with the
+PackIt! name, the repacking purpose, a disclaimer, new screenshots and an SVG
+logo.
 
 ## Download
 
