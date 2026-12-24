@@ -1,6 +1,6 @@
 ; Inno Setup script for the PackIt desktop app.
 #ifndef MyVersion
-  #define MyVersion "1.1.6"
+  #define MyVersion "1.1.7"
 #endif
 #ifndef MyDist
   #define MyDist "dist"
@@ -15,10 +15,10 @@ AppName=PackIt
 AppVersion={#MyVersion}
 AppVerName=PackIt {#MyVersion}
 AppPublisher=PackIt
-DefaultDirName={autopf}\PackIt
+DefaultDirName={localappdata}\Programs\PackIt
 DefaultGroupName=PackIt
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 OutputDir={#MyDist}
 OutputBaseFilename=PackIt-Setup
 SetupIconFile={#MyIcon}

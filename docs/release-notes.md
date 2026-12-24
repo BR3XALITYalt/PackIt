@@ -1,9 +1,13 @@
-# PackIt 1.1.6
+# PackIt 1.1.7
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
 
-This release fixes installer compilation in 1.1.5. The generated script
+This hotfix lets the PackIt installer close a running PackIt app during an
+update. The installer now asks for administrator rights, which Windows needs
+to close the app. It still installs into the same per-user folder as before.
+
+The 1.1.6 release fixed installer compilation in 1.1.5. The generated script
 passed an extra empty argument to the FreeArc extraction call, so Inno Setup
 reported an invalid number of parameters. The extra argument is removed and
 the script compiles again.
@@ -38,8 +42,9 @@ music button and the startup update notice.
 
 ## Download
 
-- **Windows installer** (`*-windows-x64-setup.exe`): installs PackIt for the
-  current user and adds a Start Menu shortcut and an optional desktop shortcut.
+- **Windows installer** (`*-windows-x64-setup.exe`): installs PackIt into your
+  user folder and adds a Start Menu shortcut and an optional desktop shortcut.
+  It asks for administrator rights so it can close a running PackIt app.
   This is the best choice for 64-bit Windows 10 and 11.
 - **Windows portable exe** (`*-windows-x64.exe`): a single-file app that runs
   from any folder.
