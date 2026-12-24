@@ -155,6 +155,13 @@ def test_color_volume_and_music_summary(app, tmp_path, game):
     assert app.vars["welcome_text"].get() == "Typed message"
     assert "Typed message" in app.preview_body.cget("text")
 
+    mp3 = tmp_path / "tune.mp3"
+    mp3.write_bytes(b"ID3fake")
+    app.vars["music_file"].set(str(mp3))
+    assert "tune.mp3 (will convert to MP3)" in app.music_summary_var.get()
+    assert "copied unchanged" not in app.music_summary_var.get()
+    assert "160 kbps CBR" in app.music_summary_var.get()
+
     app.vars["music_file"].set("")
     app._refresh_preview()
     assert app.preview_music_row.winfo_manager() == ""

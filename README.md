@@ -168,11 +168,12 @@ FreeArc's `unarc.dll` with Inno Setup's `CreateCallback` support, so players do
 not need FreeArc installed. PackIt! saves wizard images as 24-bit BMP so Inno
 Setup 6.x can read them.
 
-PackIt! converts non-MP3 music to stereo MP3 at 44.1 kHz with PyAV. You can pick
-a CBR bitrate from 320 kbps down to 64 kbps. The default is 160 kbps. Constant
-bit rate avoids seek and duration problems that some Windows MCI devices have
-with VBR files. The installer plays that MP3 through Windows MCI, so players do
-not need extra audio codecs.
+PackIt! converts added music to stereo MP3 at 44.1 kHz with PyAV, including
+MP3 files, so the selected bitrate always applies. You can pick a CBR bitrate
+from 320 kbps down to 64 kbps. The default is 160 kbps. Constant bit rate avoids
+seek and duration problems that some Windows MCI devices have with VBR files.
+The installer plays that MP3 through Windows MCI, so players do not need extra
+audio codecs.
 
 The quality samples are in `samples/`, named by bitrate such as `samples/160.mp3`.
 They come from `samples/Dreams (Crushed Mix).flac`. The `MP3 quality samples`

@@ -1,14 +1,12 @@
-# PackIt 1.1.0
+# PackIt 1.1.1
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
 
-This release adds a bitrate choice for background music. Pick a CBR bitrate
-from 320 kbps down to 64 kbps. The default is 160 kbps. Press **Play sample** to
-hear the selected bitrate before you build. The installer footer now has a
-music button with a green speaker when music plays and a red crossed speaker
-when music is muted. PackIt also shows a small notice at startup when a newer
-release is available.
+This release makes the selected MP3 bitrate apply to MP3 files too. PackIt now
+re-encodes added MP3 files at the selected CBR bitrate instead of copying them
+unchanged. The 1.1.0 release added the bitrate choice, sample playback, the
+installer music button and the startup update notice.
 
 ## Download
 
@@ -35,9 +33,9 @@ Inno Setup or FFmpeg.
 - Step pages scroll when the window is small or display scaling is high, so no
   control is cut off by the footer.
 - Optional music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
-  PackIt converts non-MP3 music to stereo CBR MP3 with a bitrate choice from
-  320 kbps to 64 kbps. The default is 160 kbps. Loop, autostart and volume
-  settings are included.
+  PackIt converts added music to stereo CBR MP3 with a bitrate choice from
+  320 kbps to 64 kbps, including MP3 files. The default is 160 kbps. Loop,
+  autostart and volume settings are included.
 - Each music bitrate has a sample in `samples/` named by its bitrate, such as
   `samples/160.mp3`. The **Play sample** button plays the sample for the
   selected bitrate.

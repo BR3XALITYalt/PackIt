@@ -1072,12 +1072,8 @@ class WizardApp:
         mode = "Loops" if self.bools["music_loop"].get() else "Plays once"
         start = "starts on the Welcome page" if self.bools["music_autostart"].get() else "off until the player ticks it"
         bitrate = mp3_bitrate_for_level(self._selected_music_level())
-        if path.suffix.lower() == ".mp3":
-            name = path.name
-            quality = "copied unchanged"
-        else:
-            name = f"{path.name} (will convert to MP3)"
-            quality = f"{bitrate} kbps CBR"
+        name = f"{path.name} (will convert to MP3)"
+        quality = f"{bitrate} kbps CBR"
         detail = ", ".join(
             part for part in (name, size, quality, f"{mode}, {start}", f"volume {volume}%") if part
         )

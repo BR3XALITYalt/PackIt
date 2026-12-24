@@ -5,7 +5,7 @@ import av
 import pytest
 from PIL import Image
 
-from packit.audio import mp3_bitrate_for_level
+from packit.audio import convert_to_mp3, mp3_bitrate_for_level
 from packit.images import (
     SPEAKER_OFF_COLOR,
     SPEAKER_ON_COLOR,
@@ -52,7 +52,14 @@ def test_custom_images_are_fitted_and_24bit(tmp_path):
     icon = Image.new("RGBA", (64, 64), (0, 200, 100, 255))
     icon.save(source / "icon.png")
     (source / "eula.txt").write_text("Terms")
-    (source / "tune.mp3").write_bytes(b"ID3fake")
+    source_wav = source / "tone.wav"
+    with wave.open(str(source_wav), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(48000)
+        output.writeframes(b"\x00\x00" * 2048)
+    source_mp3 = source / "tune.mp3"
+    convert_to_mp3(source_wav, source_mp3, level=0)
 
     config = InstallerConfig(
         game_name="Quest",
@@ -60,7 +67,7 @@ def test_custom_images_are_fitted_and_24bit(tmp_path):
         small_image=str(source / "tiny.png"),
         icon_file=str(source / "icon.png"),
         license_file=str(source / "eula.txt"),
-        music_file=str(source / "tune.mp3"),
+        music_file=str(source_mp3),
     )
     assets = prepare_branding(config, tmp_path / "stage")
     stage = tmp_path / "stage" / "assets"
@@ -76,7 +83,9 @@ def test_custom_images_are_fitted_and_24bit(tmp_path):
     assert assets.speaker_on_rel == r"assets\speaker_on.bmp"
     assert assets.speaker_off_rel == r"assets\speaker_off.bmp"
     assert assets.license_rel == r"assets\license.txt"
-    assert (stage / "music.mp3").read_bytes() == b"ID3fake"
+    assert (stage / "music.mp3").read_bytes() != source_mp3.read_bytes()
+    with av.open(str(stage / "music.mp3"), mode="r") as container:
+        assert container.streams.audio[0].codec_context.bit_rate == mp3_bitrate_for_level(4) * 1000
     assert (stage / "license.txt").read_text() == "Terms"
     with Image.open(stage / "speaker_on.bmp") as speaker_on, Image.open(stage / "speaker_off.bmp") as speaker_off:
         assert speaker_on.format == "BMP" and speaker_on.mode == "RGB"
@@ -149,6 +158,26 @@ def test_music_conversion_uses_selected_level(tmp_path):
     with av.open(str(tmp_path / "stage" / "assets" / "music.mp3"), mode="r") as container:
         stream = container.streams.audio[0]
         assert stream.codec_context.bit_rate == mp3_bitrate_for_level(0) * 1000
+
+
+def test_added_mp3_is_reencoded_at_selected_level(tmp_path):
+    wav = tmp_path / "tune.wav"
+    with wave.open(str(wav), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(48000)
+        output.writeframes(b"\x00\x00" * 2048)
+    source_mp3 = tmp_path / "source.mp3"
+    convert_to_mp3(wav, source_mp3, level=0)
+
+    prepare_branding(
+        InstallerConfig(music_file=str(source_mp3), music_v_level=9), tmp_path / "stage"
+    )
+    target = tmp_path / "stage" / "assets" / "music.mp3"
+    assert target.read_bytes() != source_mp3.read_bytes()
+    with av.open(str(target), mode="r") as container:
+        stream = container.streams.audio[0]
+        assert stream.codec_context.bit_rate == mp3_bitrate_for_level(9) * 1000
 
 
 def test_invalid_music_is_rejected(tmp_path):

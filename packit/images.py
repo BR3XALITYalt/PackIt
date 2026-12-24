@@ -322,16 +322,10 @@ def load_preview(config: InstallerConfig) -> BrandingPreview:
 def _prepare_music(source: Path, dest_dir: Path, level: int) -> tuple[str, str]:
     name = "music.mp3"
     target = dest_dir / name
-    if source.suffix.lower() == ".mp3":
-        try:
-            shutil.copyfile(source, target)
-        except OSError as exc:
-            raise AssetError(f"Could not copy the music file: {exc}") from exc
-    else:
-        try:
-            convert_to_mp3(source, target, level=level)
-        except AudioError as exc:
-            raise AssetError(str(exc)) from exc
+    try:
+        convert_to_mp3(source, target, level=level)
+    except AudioError as exc:
+        raise AssetError(str(exc)) from exc
     return name, ".mp3"
 
 
