@@ -1,10 +1,15 @@
-# PackIt 1.1.5
+# PackIt 1.1.6
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
 
-This release fixes installer compilation in 1.1.4. Inno Setup rejected the
-`hidden` flag on the uninstall manifest entry. The manifest now uses the
+This release fixes installer compilation in 1.1.5. The generated script
+passed an extra empty argument to the FreeArc extraction call, so Inno Setup
+reported an invalid number of parameters. The extra argument is removed and
+the script compiles again.
+
+The 1.1.5 release fixed installer compilation in 1.1.4. Inno Setup rejected
+the `hidden` flag on the uninstall manifest entry. The manifest now uses the
 `Attribs: hidden` setting, so the file is hidden on Windows and the script
 compiles.
 

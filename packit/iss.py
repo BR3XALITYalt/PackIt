@@ -192,7 +192,7 @@ begin
       ArcProgressPage.SetProgress(0, ArcTotalSize);
       ArcProgressPage.SetText('Extracting game files...', '');
       ResultCode := FreeArcCmd('x', '-o+', '-dp' + DestPath,
-        '-w' + ExpandConstant('{tmp}'), CfgArg, '--', ArchivePath, '', '', '', '');
+        '-w' + ExpandConstant('{tmp}'), CfgArg, '--', ArchivePath, '', '', '');
     end;
     Result := ResultCode = 0;
     if not Result then

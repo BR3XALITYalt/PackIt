@@ -193,3 +193,47 @@ def test_quotes_in_version_and_publisher_are_escaped():
     text = generate_iss(base_config(publisher='Bob "The Builder"', version='1.0 "beta"'), assets())
     assert '#define MyAppPublisher "Bob ""The Builder""' in text
     assert '#define MyAppVersion "1.0 ""beta"""' in text
+
+
+def _pascal_call_arg_count(text: str, call_start: int) -> int:
+    depth = 0
+    in_string = False
+    args = 1
+    i = call_start
+    while i < len(text):
+        ch = text[i]
+        if in_string:
+            if ch == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    i += 1
+                else:
+                    in_string = False
+        elif ch == "'":
+            in_string = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return args
+        elif ch == "," and depth == 1:
+            args += 1
+        i += 1
+    raise AssertionError("unclosed call")
+
+
+def test_freearc_calls_match_function_parameter_count():
+    for compression in CompressionLevel:
+        text = generate_iss(base_config(compression=compression), assets())
+        start = 0
+        found = 0
+        while True:
+            index = text.find(":= FreeArcCmd(", start)
+            if index == -1:
+                break
+            open_paren = index + len(":= FreeArcCmd")
+            args = _pascal_call_arg_count(text, open_paren)
+            assert args == 10, (compression, args, text[index:index + 200])
+            found += 1
+            start = index + 1
+        assert found == 2

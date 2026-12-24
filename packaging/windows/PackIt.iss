@@ -1,6 +1,6 @@
 ; Inno Setup script for the PackIt desktop app.
 #ifndef MyVersion
-  #define MyVersion "1.1.5"
+  #define MyVersion "1.1.6"
 #endif
 #ifndef MyDist
   #define MyDist "dist"
