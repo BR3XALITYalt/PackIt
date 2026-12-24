@@ -25,6 +25,8 @@ PRESET_COLORS = {
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"}
 ICON_EXTENSIONS = IMAGE_EXTENSIONS | {".ico"}
+ICON_SOURCE_EXTENSIONS = ICON_EXTENSIONS | {".exe"}
+LOGO_SOURCE_EXTENSIONS = IMAGE_EXTENSIONS | {".exe"}
 LICENSE_EXTENSIONS = {".txt", ".rtf"}
 
 _WINDOWS_BAD_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -264,9 +266,9 @@ class InstallerConfig:
             errors.append("Brand color must be a hex color like #14B8A6.")
 
         for label, value, allowed in (
-            ("Icon", self.icon_file, ICON_EXTENSIONS),
+            ("Icon", self.icon_file, ICON_SOURCE_EXTENSIONS),
             ("Wizard image", self.wizard_image, IMAGE_EXTENSIONS),
-            ("Small image", self.small_image, IMAGE_EXTENSIONS),
+            ("Small image", self.small_image, LOGO_SOURCE_EXTENSIONS),
         ):
             if not value:
                 continue

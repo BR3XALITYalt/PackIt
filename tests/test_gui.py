@@ -510,6 +510,25 @@ def test_custom_controls_respond_to_keyboard(app, tmp_path, game):
     assert app.color_hex_lbl.cget("text") == "#F43F5E"
 
 
+def test_use_game_exe_icon_for_icon_and_logo(app, tmp_path, game):
+    from test_images import make_exe_with_icons, _png_bytes
+
+    exe = make_exe_with_icons(game / "game.exe", [(32, 32, _png_bytes(32, (30, 160, 200, 255)))])
+    app.vars["game_dir"].set(str(game))
+    app.vars["game_exe"].set("game.exe")
+
+    app._use_game_exe_icon("icon_file")
+    app._use_game_exe_icon("small_image")
+    app.root.update()
+
+    assert app.vars["icon_file"].get() == str(exe)
+    assert app.vars["small_image"].get() == str(exe)
+    app._show_step(2)
+    app._refresh_preview()
+    app.root.update()
+    assert app.preview_side.cget("text") == ""
+
+
 def test_insane_warning_shows_only_for_insane_level(app):
     app._show_step(1)
     app.root.update()

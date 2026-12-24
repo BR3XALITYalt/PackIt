@@ -884,13 +884,19 @@ class WizardApp:
             )
 
     def _asset_row(self, parent: tk.Frame, title: str, var_name: str,
-                   browse_cmd: Callable[[], None]) -> M3TextField:
+                   browse_cmd: Callable[[], None], from_exe: bool = False) -> M3TextField:
         row = tk.Frame(parent, bg=COLORS.surface)
         row.pack(fill="x", pady=(0, 6))
         field = self._field(row, title, self.vars[var_name], dense=True)
         field.pack(side="left", fill="x", expand=True)
         browse = self._button(row, "Browse...", browse_cmd, kind="tonal", compact=True)
         browse.pack(side="left", anchor="n", padx=(8, 0), pady=(4, 0))
+        if from_exe:
+            use_exe = self._button(
+                row, "Use game .exe", lambda name=var_name: self._use_game_exe_icon(name),
+                kind="tonal", compact=True,
+            )
+            use_exe.pack(side="left", anchor="n", padx=(8, 0), pady=(4, 0))
         clear = self._button(row, "Clear", lambda name=var_name: self.vars[name].set(""),
                              kind="text", compact=True)
         clear.pack(side="left", anchor="n", padx=(2, 0), pady=(4, 0))
@@ -900,19 +906,20 @@ class WizardApp:
         self._label(left, "Artwork", "title_medium").pack(anchor="w")
         self._label(
             left,
-            "Images are fitted without cropping. Empty fields use the built-in art. Side art looks best near 164:314.",
+            "Images are fitted without cropping. Empty fields use the built-in art. Side art looks best near 164:314. "
+            "Choose the game .exe to use its highest quality icon for the installer icon or header logo.",
             "body_small", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=470,
         ).pack(anchor="w", pady=(2, 8))
 
         self._asset_row(left, "Installer icon", "icon_file", lambda: self._pick_asset("icon_file", "Choose an installer icon", [
-            ("Icon or image", "*.ico *.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("All files", "*.*"),
-        ]))
+            ("Icon or image", "*.ico *.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("Programs", "*.exe"), ("All files", "*.*"),
+        ]), from_exe=True)
         self._asset_row(left, "Wizard side artwork", "wizard_image", lambda: self._pick_asset("wizard_image", "Choose tall side artwork", [
             ("Images", "*.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("All files", "*.*"),
         ]))
         self._asset_row(left, "Small header logo", "small_image", lambda: self._pick_asset("small_image", "Choose a small header logo", [
-            ("Images", "*.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("All files", "*.*"),
-        ]))
+            ("Images", "*.png *.jpg *.jpeg *.bmp *.webp *.gif"), ("Programs", "*.exe"), ("All files", "*.*"),
+        ]), from_exe=True)
         self._asset_row(left, "License file", "license_file", lambda: self._pick_asset("license_file", "Choose a license file", [
             ("License text", "*.txt *.rtf"), ("All files", "*.*"),
         ]))
@@ -1116,6 +1123,31 @@ class WizardApp:
             parent, text=text, font=(self.family, -9), fg=fg, bg=bg, bd=0,
             highlightthickness=1, highlightbackground=border, highlightcolor=border,
         ).place(x=x, y=y, width=width, height=height)
+
+    def _use_game_exe_icon(self, var_name: str) -> None:
+        game_dir = self.vars["game_dir"].get().strip()
+        game_exe = self.vars["game_exe"].get().strip()
+        if not game_dir or not game_exe:
+            messagebox.showwarning(
+                "Choose the game executable first",
+                "Choose the game folder and game executable before you use its icon.",
+                parent=self.root,
+            )
+            return
+        exe_path = Path(game_dir).expanduser() / Path(game_exe.replace("\\", "/"))
+        if not exe_path.is_file():
+            messagebox.showwarning(
+                "Game executable not found",
+                f"PackIt could not find {game_exe} in the game folder.",
+                parent=self.root,
+            )
+            return
+        try:
+            check_image_file(exe_path)
+        except AssetError as exc:
+            messagebox.showwarning("Image problem", str(exc), parent=self.root)
+            return
+        self.vars[var_name].set(str(exe_path))
 
     def _pick_asset(self, var_name: str, title: str, filetypes: list[tuple[str, str]]) -> None:
         current = self.vars[var_name].get().strip()
@@ -1508,11 +1540,16 @@ class WizardApp:
         if not self.summary_vars:
             return
         config = self._collect_config()
-        art = [
-            label for label, value in (
-                ("icon", config.icon_file), ("wizard art", config.wizard_image), ("logo", config.small_image),
-            ) if value
-        ]
+        art = []
+        for label, value in (
+            ("icon", config.icon_file), ("wizard art", config.wizard_image), ("logo", config.small_image),
+        ):
+            if not value:
+                continue
+            if label != "wizard art" and Path(value).suffix.lower() == ".exe":
+                art.append(f"{label} from game exe")
+            else:
+                art.append(label)
         branding = ", ".join(art) if art else "Built-in art"
         branding += f", {config.brand_color}"
         if config.license_file:

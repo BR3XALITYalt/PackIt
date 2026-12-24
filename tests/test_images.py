@@ -1,4 +1,6 @@
+import struct
 import wave
+from io import BytesIO
 from pathlib import Path
 
 import av
@@ -191,3 +193,111 @@ def test_invalid_music_is_rejected(tmp_path):
 def test_invalid_color_falls_back_to_default_preview():
     preview = load_preview(InstallerConfig(brand_color="not-a-color"))
     assert preview.accent == (20, 184, 166)
+
+
+def _png_bytes(size: int, color: tuple[int, int, int, int]) -> bytes:
+    buffer = BytesIO()
+    Image.new("RGBA", (size, size), color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def make_exe_with_icons(path: Path, icons: list[tuple[int, int, bytes]]) -> Path:
+    """Build a small PE32 file whose resources hold one icon group.
+
+    icons: list of (size, bit_count, image_bytes).
+    """
+    count = len(icons)
+    icon_type_offset = 0x60
+    icon_langs_offset = icon_type_offset + 16 + 8 * count
+    icon_data_entries = icon_langs_offset + 24 * count
+    group_data_offset = icon_data_entries + 16 * count
+    group_length = 6 + 14 * count
+    icon_data_offset = group_data_offset + group_length
+
+    directories = bytearray(group_data_offset)
+    # Root directory: RT_GROUP_ICON (14) and RT_ICON (3).
+    struct.pack_into("<HH", directories, 12, 0, 2)
+    struct.pack_into("<IIII", directories, 16, 14, 0x80000020, 3, 0x80000000 | icon_type_offset)
+    # RT_GROUP_ICON -> id 1 -> language 1033 -> data entry.
+    struct.pack_into("<HH", directories, 0x20 + 12, 0, 1)
+    struct.pack_into("<II", directories, 0x20 + 16, 1, 0x80000038)
+    struct.pack_into("<HH", directories, 0x38 + 12, 0, 1)
+    struct.pack_into("<II", directories, 0x38 + 16, 1033, 0x50)
+    struct.pack_into("<IIII", directories, 0x50, 0x1000 + group_data_offset, group_length, 0, 0)
+    # RT_ICON -> each icon id -> its language directory -> data entry.
+    struct.pack_into("<HH", directories, icon_type_offset + 12, 0, count)
+    icon_entries = bytearray()
+    group = bytearray(struct.pack("<HHH", 0, 1, count))
+    for index, (size, bit_count, blob) in enumerate(icons):
+        icon_id = index + 1
+        language_dir = icon_langs_offset + 24 * index
+        data_entry = icon_data_entries + index * 16
+        struct.pack_into(
+            "<II", directories, icon_type_offset + 16 + index * 8,
+            icon_id, 0x80000000 | language_dir,
+        )
+        struct.pack_into("<HH", directories, language_dir + 12, 0, 1)
+        struct.pack_into("<II", directories, language_dir + 16, 1033, data_entry)
+        struct.pack_into("<IIII", directories, data_entry, 0x1000 + icon_data_offset, len(blob), 0, 0)
+        icon_data_offset += len(blob)
+        group += struct.pack(
+            "<BBBBHHIH", size if size < 256 else 0, size if size < 256 else 0, 0, 0, 1,
+            bit_count, len(blob), icon_id,
+        )
+        icon_entries += blob
+    resources = bytes(directories) + bytes(group) + bytes(icon_entries)
+
+    dos = bytearray(0x80)
+    dos[0:2] = b"MZ"
+    struct.pack_into("<I", dos, 0x3C, 0x80)
+    coff = struct.pack("<HHIIIHH", 0x14C, 1, 0, 0, 0, 0xE0, 0x102)
+    optional = bytearray(0xE0)
+    struct.pack_into("<H", optional, 0, 0x10B)
+    struct.pack_into("<I", optional, 92, 16)
+    struct.pack_into("<II", optional, 96 + 2 * 8, 0x1000, len(resources))
+    section = b".rsrc\0\0\0" + struct.pack(
+        "<IIIIIIHHI", len(resources), 0x1000, len(resources), 0x200, 0, 0, 0, 0, 0x40000040
+    )
+    header = bytes(dos) + b"PE\0\0" + coff + bytes(optional) + section
+    path.write_bytes(header + b"\0" * (0x200 - len(header)) + resources)
+    return path
+
+
+def test_exe_icon_uses_highest_quality_for_icon_and_logo(tmp_path):
+    red = _png_bytes(48, (220, 20, 20, 255))
+    blue = _png_bytes(48, (20, 20, 220, 255))
+    green = _png_bytes(256, (20, 200, 30, 255))
+    exe = make_exe_with_icons(
+        tmp_path / "game.exe",
+        [(48, 8, red), (48, 32, blue), (256, 32, green)],
+    )
+    config = InstallerConfig(icon_file=str(exe), small_image=str(exe))
+    assert config.validate_branding() == []
+
+    preview = load_preview(config)
+    assert preview.icon.size == (256, 256)
+    assert preview.icon.getpixel((10, 10))[:3] == (20, 200, 30)
+    assert preview.small.size == (256, 256)
+    assert preview.small.getpixel((10, 10))[:3] == (20, 200, 30)
+
+    assets = prepare_branding(config, tmp_path / "stage")
+    stage = tmp_path / "stage" / "assets"
+    assert assets.icon_rel == r"assets\icon.ico"
+    with Image.open(stage / "icon.ico") as icon:
+        assert max(icon.ico.sizes()) == (256, 256)
+        icon.size = (256, 256)
+        assert icon.convert("RGBA").getpixel((10, 10))[:3] == (20, 200, 30)
+    with Image.open(stage / "small.bmp") as small:
+        assert small.size == (256, 256)
+        assert small.getpixel((10, 10)) == (20, 200, 30)
+    check_image_file(exe)
+
+
+def test_exe_without_icon_is_rejected(tmp_path):
+    no_icon = make_exe_with_icons(tmp_path / "plain.exe", [])
+    with pytest.raises(AssetError, match="Could not read an icon"):
+        prepare_branding(InstallerConfig(icon_file=str(no_icon)), tmp_path / "stage")
+    not_pe = tmp_path / "fake.exe"
+    not_pe.write_bytes(b"MZ")
+    with pytest.raises(AssetError, match="Could not read an icon"):
+        check_image_file(not_pe)

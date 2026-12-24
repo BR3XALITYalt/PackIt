@@ -1,18 +1,20 @@
-# PackIt 1.1.2
+# PackIt 1.1.3
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
 
-This release adds the Insane compression level. It runs srep64 before tuned
-LZMA with a 512 MB dictionary to make a smaller solid archive. When you pick
-Insane, the Compression step shows a RAM and time warning: a build can need
-6 to 8 GB of RAM, extra temporary disk space and several times longer than
-Maximum, and the installer needs about 1 GB of RAM while it unpacks the game.
-The current installer flow and tools stay the same, and other levels do not
-use srep64 or change their output.
+This release lets the installer icon and the small header logo come from the
+game executable. On the Artwork step, click **Use game .exe** for either field.
+PackIt reads the largest and deepest icon in the .exe and fits it to the icon
+or header logo. You can also pick an .exe with **Browse...**.
 
-This release also adds the uninstall manifest, high display scaling fixes
-and the **Save log...** button.
+The 1.1.2 release added the Insane compression level. It runs srep64 before
+tuned LZMA with a 512 MB dictionary to make a smaller solid archive, and it
+shows a RAM and time warning: a build can need 6 to 8 GB of RAM, extra
+temporary disk space and several times longer than Maximum, and the installer
+needs about 1 GB of RAM while it unpacks the game. Other levels do not use
+srep64 or change their output. The 1.1.2 release also added the uninstall
+manifest, high display scaling fixes and the **Save log...** button.
 
 The 1.1.1 release made the selected MP3 bitrate apply to MP3 files too.
 The 1.1.0 release added the bitrate choice, sample playback, the installer

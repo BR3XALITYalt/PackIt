@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import shutil
+import struct
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
@@ -223,7 +225,148 @@ def make_default_small(accent: tuple[int, int, int]) -> Image.Image:
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
+_RT_ICON = 3
+_RT_GROUP_ICON = 14
+
+
+def _u16(data: bytes, offset: int) -> int:
+    return struct.unpack_from("<H", data, offset)[0]
+
+
+def _u32(data: bytes, offset: int) -> int:
+    return struct.unpack_from("<I", data, offset)[0]
+
+
+def _read_exe_icon_data(data: bytes) -> bytes:
+    """Return ICO bytes for the largest and deepest icon resource in a Windows .exe."""
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise ValueError("Not a Windows .exe file.")
+    pe_offset = _u32(data, 0x3C)
+    if pe_offset + 24 > len(data) or data[pe_offset:pe_offset + 4] != b"PE\0\0":
+        raise ValueError("Not a Windows .exe file.")
+    coff = pe_offset + 4
+    section_count = _u16(data, coff + 2)
+    optional_size = _u16(data, coff + 16)
+    optional = coff + 20
+    magic = _u16(data, optional)
+    if magic == 0x10B:
+        directory_offset = optional + 96
+        count_offset = optional + 92
+    elif magic == 0x20B:
+        directory_offset = optional + 112
+        count_offset = optional + 108
+    else:
+        raise ValueError("Unsupported .exe format.")
+    if _u32(data, count_offset) < 3:
+        raise ValueError("The .exe has no icon.")
+    resource_rva = _u32(data, directory_offset + 16)
+    resource_size = _u32(data, directory_offset + 20)
+    if not resource_rva or not resource_size:
+        raise ValueError("The .exe has no icon.")
+
+    sections: list[tuple[int, int, int]] = []
+    table = optional + optional_size
+    for index in range(section_count):
+        entry = table + index * 40
+        virtual_size = _u32(data, entry + 8)
+        virtual_address = _u32(data, entry + 12)
+        raw_size = _u32(data, entry + 16)
+        raw_pointer = _u32(data, entry + 20)
+        sections.append((virtual_address, max(virtual_size, raw_size), raw_pointer))
+
+    def rva_to_offset(rva: int) -> int:
+        for virtual_address, size, raw_pointer in sections:
+            if virtual_address <= rva < virtual_address + size:
+                return raw_pointer + (rva - virtual_address)
+        raise ValueError("The .exe resource table is damaged.")
+
+    root = rva_to_offset(resource_rva)
+
+    def collect(offset: int, depth: int, path: list[int]) -> list[tuple[list[int], bytes]]:
+        pos = root + offset
+        named = _u16(data, pos + 12)
+        numbered = _u16(data, pos + 14)
+        items: list[tuple[list[int], bytes]] = []
+        for index in range(named + numbered):
+            item = pos + 16 + index * 8
+            name = _u32(data, item) & 0x7FFFFFFF
+            target = _u32(data, item + 4)
+            if target & 0x80000000:
+                if depth < 4:
+                    items.extend(collect(target & 0x7FFFFFFF, depth + 1, path + [name]))
+            else:
+                entry_pos = root + target
+                start = rva_to_offset(_u32(data, entry_pos))
+                size = _u32(data, entry_pos + 4)
+                items.append((path + [name], data[start:start + size]))
+        return items
+
+    try:
+        resources = collect(0, 0, [])
+    except (struct.error, ValueError):
+        raise ValueError("The .exe resource table is damaged.") from None
+
+    icons: dict[int, bytes] = {}
+    groups: list[bytes] = []
+    for path, blob in resources:
+        if len(path) < 2:
+            continue
+        if path[0] == _RT_ICON:
+            icons.setdefault(path[1], blob)
+        elif path[0] == _RT_GROUP_ICON:
+            groups.append(blob)
+
+    best: tuple[tuple[int, int, int], int, int, int, int, int, bytes] | None = None
+    for group in groups:
+        if len(group) < 6 or _u16(group, 2) != 1:
+            continue
+        count = _u16(group, 4)
+        for index in range(count):
+            pos = 6 + index * 14
+            if pos + 14 > len(group):
+                break
+            width = group[pos] or 256
+            height = group[pos + 1] or 256
+            color_count = group[pos + 2]
+            planes = _u16(group, pos + 4)
+            bit_count = _u16(group, pos + 6)
+            size = _u32(group, pos + 8)
+            blob = icons.get(_u16(group, pos + 12))
+            if blob is None:
+                continue
+            key = (width * height, bit_count, size)
+            if best is None or key > best[0]:
+                best = (key, group[pos], group[pos + 1], color_count, planes, bit_count, blob)
+    if best is None:
+        raise ValueError("The .exe has no icon.")
+    _, width_byte, height_byte, color_count, planes, bit_count, blob = best
+    header = struct.pack("<HHH", 0, 1, 1)
+    entry = struct.pack(
+        "<BBBBHHII", width_byte, height_byte, color_count, 0, planes, bit_count, len(blob), 6 + 16
+    )
+    return header + entry + blob
+
+
+def _frame_from_source(source: Image.Image) -> Image.Image:
+    frame = ImageOps.exif_transpose(source.copy())
+    if frame.mode in ("RGBA", "LA") or (frame.mode == "P" and "transparency" in frame.info):
+        return frame.convert("RGBA")
+    return frame.convert("RGB")
+
+
+def _open_exe_icon(path: Path) -> Image.Image:
+    try:
+        ico = _read_exe_icon_data(path.read_bytes())
+        with Image.open(BytesIO(ico)) as source:
+            source.load()
+            return _frame_from_source(source)
+    except Exception as exc:
+        raise AssetError(f"Could not read an icon from {path.name} ({exc})") from exc
+
+
 def _open_image(path: Path) -> Image.Image:
+    if path.suffix.lower() == ".exe":
+        return _open_exe_icon(path)
     try:
         with Image.open(path) as source:
             if getattr(source, "format", "") == "ICO":
@@ -232,12 +375,9 @@ def _open_image(path: Path) -> Image.Image:
                 except Exception:
                     pass
             source.seek(0)
-            frame = ImageOps.exif_transpose(source.copy())
+            return _frame_from_source(source)
     except Exception as exc:
         raise AssetError(f"Could not read image: {path.name} ({exc})") from exc
-    if frame.mode in ("RGBA", "LA") or (frame.mode == "P" and "transparency" in frame.info):
-        return frame.convert("RGBA")
-    return frame.convert("RGB")
 
 
 def _flatten(image: Image.Image, background: tuple[int, int, int]) -> Image.Image:

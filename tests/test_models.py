@@ -132,6 +132,16 @@ def test_validate_branding(tmp_path):
     assert "Music file was not found" in "\n".join(config.validate_branding())
 
 
+def test_game_exe_is_allowed_for_icon_and_logo_only(tmp_path):
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ")
+    config = InstallerConfig(icon_file=str(exe), small_image=str(exe), wizard_image=str(exe))
+    errors = "\n".join(config.validate_branding())
+    assert "Wizard image uses an unsupported file type" in errors
+    assert "Icon" not in errors
+    assert "Small image" not in errors
+
+
 def test_round_trip_json():
     config = InstallerConfig(
         game_dir="/games/quest", game_exe="quest.exe", game_name="Quest", version="2.0",

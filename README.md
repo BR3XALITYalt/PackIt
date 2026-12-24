@@ -105,7 +105,9 @@ scaling.
    longer than Maximum. The installer needs about 1 GB of RAM while it unpacks
    the game. You can also verify the archive with FreeArc before you compile.
 3. On the Artwork step, add an installer icon, tall wizard side art, a small
-   header logo, brand color and a `.txt` or `.rtf` license file. You can set the
+   header logo, brand color and a `.txt` or `.rtf` license file. For the icon
+   and the logo, click **Use game .exe** to take the highest quality icon from
+   the game executable. You can set the
    Welcome heading and Welcome message. Leave them empty for the default text.
    You can also add music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
    PackIt! converts it to MP3 and lets you set loop, autostart and volume.
