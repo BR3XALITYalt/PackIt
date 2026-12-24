@@ -52,6 +52,24 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller
       - name: Build app icon
         run: python scripts/make_icon.py build/PackIt.ico
+      - name: Stage quality samples
+        shell: pwsh
+        run: |
+          $bitrates = @((python -c "from packit.audio import MP3_BITRATES_BY_LEVEL; print(' '.join(str(b) for b in MP3_BITRATES_BY_LEVEL))").Trim().Split(" "))
+          if ($LASTEXITCODE -ne 0 -or $bitrates.Count -eq 0) { throw "Could not read the MP3 bitrate list." }
+          $missing = @($bitrates | Where-Object { -not (Test-Path (Join-Path "samples" ("{0}.mp3" -f $_))) })
+          if ($missing.Count -gt 0) {
+            Write-Host ("MP3 quality samples missing: {0}. Regenerating them for this build." -f ($missing -join ", "))
+            python scripts/make_samples.py
+            if ($LASTEXITCODE -ne 0) { throw "MP3 quality sample generation failed." }
+          }
+          New-Item -ItemType Directory -Force build/samples | Out-Null
+          Copy-Item -Path "samples/*.mp3" -Destination "build/samples"
+          $samples = @(Get-ChildItem "build/samples/*.mp3")
+          if ($samples.Count -ne $bitrates.Count) {
+            throw ("Expected {0} MP3 quality samples, found {1}." -f $bitrates.Count, $samples.Count)
+          }
+          Write-Host ("Staged {0} MP3 quality samples." -f $samples.Count)
       - name: Build PackIt.exe
         run: >-
           pyinstaller --noconfirm --clean --onefile --windowed
@@ -59,6 +77,7 @@ jobs:
           --hidden-import PIL._tkinter_finder
           --add-data "vendor/freearc;vendor/freearc"
           --add-data "vendor/inno;vendor/inno"
+          --add-data "build/samples;samples"
           app.pyw
       - name: Smoke test PackIt.exe
         shell: pwsh

@@ -22,10 +22,18 @@ from typing import Callable
 from PIL import Image, ImageTk
 
 from . import APP_NAME, __version__
+from .audio import (
+    DEFAULT_MP3_LEVEL,
+    MP3_BITRATES_BY_LEVEL,
+    MP3_LEVEL_COUNT,
+    mp3_bitrate_for_level,
+    sample_path_for_level,
+)
 from .builder import BuildCancelled, BuildError, BuildEvent, BuildResult, build_installer, format_bytes
 from .discovery import find_bundled_iscc, find_bundled_tools, find_iscc
 from .icons import draw_step_icon
 from .images import AssetError, check_image_file, load_preview, make_default_icon
+from .playback import AudioPlaybackError, Mp3Player
 from .models import (
     DEFAULT_ACCENT,
     HEX_COLOR_RE,
@@ -67,10 +75,14 @@ def _derive_folder_name(title: str) -> str:
     return sanitize_file_name(title, "")
 
 
+def _music_level_label(level: int) -> str:
+    return f"{mp3_bitrate_for_level(level)} kbps"
+
+
 class WizardApp:
     """The whole GUI. One instance lives for one root window."""
 
-    def __init__(self, root: tk.Tk) -> None:
+    def __init__(self, root: tk.Tk, *, startup_update_check: bool = True) -> None:
         self.root = root
         self.current = 0
         self.project_path: Path | None = None
@@ -96,6 +108,12 @@ class WizardApp:
         self._about_update_queue: queue.Queue[tuple[str, object]] | None = None
         self._about_icon_photo: ImageTk.PhotoImage | None = None
         self.update_result: UpdateInfo | None = None
+        self._startup_poll_id: str | None = None
+        self._startup_update_queue: queue.Queue[tuple[str, object]] | None = None
+        self.startup_update_result: UpdateInfo | None = None
+        self._sample_player = Mp3Player()
+        self._playing_sample: Path | None = None
+        self._sample_poll_id: str | None = None
 
         self._setup_fonts()
         self._setup_window()
@@ -109,6 +127,8 @@ class WizardApp:
         self.root.bind("<Control-s>", lambda _e: self._on_save_project())
         self.root.bind("<Control-o>", lambda _e: self._on_open_project())
         self._poll_id = self.root.after(60, self._poll_build_queue)
+        if startup_update_check:
+            self._start_startup_update_check()
 
     # ------------------------------------------------------------------ setup
 
@@ -174,6 +194,26 @@ class WizardApp:
             troughcolor=[("active", COLORS.surface_container_highest)],
         )
         style.configure(
+            "M3.TCombobox",
+            fieldbackground=COLORS.surface_container_highest,
+            background=COLORS.surface_container_highest,
+            foreground=COLORS.on_surface,
+            arrowcolor=COLORS.on_surface_variant,
+            bordercolor=COLORS.outline,
+            lightcolor=COLORS.surface_container_highest,
+            darkcolor=COLORS.surface_container_highest,
+            padding=6,
+        )
+        style.map(
+            "M3.TCombobox",
+            fieldbackground=[("readonly", COLORS.surface_container_highest)],
+            foreground=[("readonly", COLORS.on_surface)],
+            selectbackground=[("readonly", COLORS.primary)],
+            selectforeground=[("readonly", COLORS.on_primary)],
+            bordercolor=[("focus", COLORS.primary)],
+            arrowcolor=[("active", COLORS.primary)],
+        )
+        style.configure(
             "M3.Vertical.TScrollbar",
             troughcolor=COLORS.surface,
             background=COLORS.outline_variant,
@@ -216,6 +256,8 @@ class WizardApp:
         }
         self.volume_var = tk.DoubleVar(value=40.0)
         self.volume_label_var = tk.StringVar(value="40%")
+        self.music_level_var = tk.StringVar(value=_music_level_label(DEFAULT_MP3_LEVEL))
+        self.music_level_help_var = tk.StringVar()
         self.stage_var = tk.StringVar(value="Ready to build.")
         self.percent_var = tk.StringVar(value="0%")
         self.installer_preview_var = tk.StringVar()
@@ -224,6 +266,7 @@ class WizardApp:
         self.arc_status_var = tk.StringVar()
         self.sidebar_iscc_var = tk.StringVar()
         self.sidebar_arc_var = tk.StringVar()
+        self.update_notice_var = tk.StringVar()
         self.summary_vars: dict[str, tk.StringVar] = {}
 
     # ------------------------------------------------------------------ helpers
@@ -264,6 +307,7 @@ class WizardApp:
         self.main = tk.Frame(self.root, bg=COLORS.surface)
         self.main.pack(side="left", fill="both", expand=True)
         self._build_topbar()
+        self._build_update_notice()
         self.content = ScrollableFrame(self.main, bg=COLORS.surface)
         self.content.pack(side="top", fill="both", expand=True, padx=SPACE["xxl"], pady=(6, 0))
         self.pages = [tk.Frame(self.content.inner, bg=COLORS.surface) for _ in STEP_NAMES]
@@ -386,6 +430,27 @@ class WizardApp:
         self.open_btn.pack(side="left")
         self.save_btn = self._button(actions, "Save project", self._on_save_project, kind="text", compact=True)
         self.save_btn.pack(side="left", padx=(2, 0))
+
+    def _build_update_notice(self) -> None:
+        bg = COLORS.primary_container
+        self.update_notice = tk.Frame(self.main, bg=bg)
+        body = tk.Frame(self.update_notice, bg=bg)
+        body.pack(fill="x", padx=SPACE["lg"], pady=SPACE["sm"])
+        self.update_notice_lbl = self._label(
+            body, "", "body_medium", fg=COLORS.on_primary_container, bg=bg,
+            textvariable=self.update_notice_var, justify="left", anchor="w", wraplength=620,
+        )
+        self.update_notice_lbl.pack(side="left", fill="x", expand=True)
+        self.update_notice_dismiss_btn = self._button(
+            body, "Dismiss", self._dismiss_update_notice, kind="text", compact=True,
+            parent_bg_color=bg,
+        )
+        self.update_notice_dismiss_btn.pack(side="right", padx=(SPACE["xs"], 0))
+        self.update_notice_open_btn = self._button(
+            body, "Open download page", self._open_startup_update_page, kind="text",
+            compact=True, parent_bg_color=bg,
+        )
+        self.update_notice_open_btn.pack(side="right", padx=(SPACE["sm"], 0))
 
     def _build_footer(self) -> None:
         footer = tk.Frame(self.main, bg=COLORS.surface)
@@ -700,6 +765,26 @@ class WizardApp:
             ("All files", "*.*"),
         ]))
 
+        quality_line = tk.Frame(left, bg=COLORS.surface)
+        quality_line.pack(fill="x", pady=(0, 2))
+        self._label(quality_line, "MP3 bitrate", "body_medium",
+                    fg=COLORS.on_surface_variant).pack(side="left", padx=(0, 10))
+        self.music_level_combo = ttk.Combobox(
+            quality_line, textvariable=self.music_level_var,
+            values=[_music_level_label(level) for level in range(MP3_LEVEL_COUNT)],
+            state="readonly", width=12, font=self._font("body_medium"), style="M3.TCombobox",
+        )
+        self.music_level_combo.pack(side="left")
+        self.play_sample_btn = self._button(
+            quality_line, "Play sample", self._toggle_sample_playback, kind="tonal", compact=True
+        )
+        self.play_sample_btn.pack(side="left", padx=(8, 0))
+        self.music_level_help_lbl = self._label(
+            left, "", "body_small", fg=COLORS.on_surface_variant,
+            textvariable=self.music_level_help_var, justify="left", anchor="w", wraplength=470,
+        )
+        self.music_level_help_lbl.pack(anchor="w", pady=(0, 6))
+
         settings = tk.Frame(left, bg=COLORS.surface)
         settings.pack(fill="x", pady=(0, 2))
         toggles = tk.Frame(settings, bg=COLORS.surface)
@@ -879,6 +964,94 @@ class WizardApp:
         self.volume_label_var.set(f"{int(round(numeric))}%")
         self._update_music_summary()
 
+    def _selected_music_level(self) -> int:
+        text = self.music_level_var.get().strip()
+        try:
+            bitrate = int(text.split(maxsplit=1)[0])
+        except (IndexError, TypeError, ValueError):
+            return DEFAULT_MP3_LEVEL
+        try:
+            return MP3_BITRATES_BY_LEVEL.index(bitrate)
+        except ValueError:
+            return DEFAULT_MP3_LEVEL
+
+    def _update_music_level_help(self) -> None:
+        if not hasattr(self, "music_level_help_var"):
+            return
+        bitrate = mp3_bitrate_for_level(self._selected_music_level())
+        self.music_level_help_var.set(
+            f"PackIt uses {bitrate} kbps CBR when it converts music. "
+            "Play the sample to hear this bitrate."
+        )
+
+    def _on_music_level_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        self._stop_sample_playback()
+        self._update_music_level_help()
+        self._update_music_summary()
+
+    def _on_music_file_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        self._stop_sample_playback()
+        self._update_music_summary()
+
+    def _stop_sample_playback(self) -> None:
+        if self._sample_poll_id is not None:
+            try:
+                self.root.after_cancel(self._sample_poll_id)
+            except tk.TclError:
+                pass
+            self._sample_poll_id = None
+        self._sample_player.stop()
+        self._playing_sample = None
+        if hasattr(self, "play_sample_btn") and not self.destroyed:
+            try:
+                self.play_sample_btn.set_text("Play sample")
+            except tk.TclError:
+                pass
+
+    def _poll_sample_playback(self) -> None:
+        self._sample_poll_id = None
+        if self._playing_sample is None or self.destroyed:
+            return
+        if self._sample_player.is_playing():
+            self._sample_poll_id = self.root.after(300, self._poll_sample_playback)
+            return
+        self._playing_sample = None
+        if hasattr(self, "play_sample_btn"):
+            try:
+                self.play_sample_btn.set_text("Play sample")
+            except tk.TclError:
+                pass
+
+    def _toggle_sample_playback(self) -> None:
+        level = self._selected_music_level()
+        sample = sample_path_for_level(level)
+        if self._playing_sample is not None:
+            was_playing = self._playing_sample
+            self._stop_sample_playback()
+            if was_playing == sample:
+                return
+        if not sample.is_file():
+            messagebox.showwarning(
+                "Sample not found",
+                f"The quality sample {sample.name} is not in the samples folder.\n\n"
+                "Run the MP3 samples workflow to create it.",
+                parent=self.root,
+            )
+            return
+        try:
+            self._sample_player.play(sample)
+        except AudioPlaybackError as exc:
+            self._stop_sample_playback()
+            messagebox.showwarning("Could not play sample", str(exc), parent=self.root)
+            return
+        self._playing_sample = sample
+        self.play_sample_btn.set_text("Stop")
+        self._sample_poll_id = self.root.after(300, self._poll_sample_playback)
+
     def _update_music_summary(self) -> None:
         if not hasattr(self, "music_summary_var"):
             return
@@ -898,8 +1071,16 @@ class WizardApp:
             size = ""
         mode = "Loops" if self.bools["music_loop"].get() else "Plays once"
         start = "starts on the Welcome page" if self.bools["music_autostart"].get() else "off until the player ticks it"
-        name = path.name if path.suffix.lower() == ".mp3" else f"{path.name} (will convert to MP3)"
-        detail = ", ".join(part for part in (name, size, f"{mode}, {start}", f"volume {volume}%") if part)
+        bitrate = mp3_bitrate_for_level(self._selected_music_level())
+        if path.suffix.lower() == ".mp3":
+            name = path.name
+            quality = "copied unchanged"
+        else:
+            name = f"{path.name} (will convert to MP3)"
+            quality = f"{bitrate} kbps CBR"
+        detail = ", ".join(
+            part for part in (name, size, quality, f"{mode}, {start}", f"volume {volume}%") if part
+        )
         self.music_summary_var.set(f"Music: {detail}")
 
     def _volume_value(self) -> float | None:
@@ -1217,6 +1398,7 @@ class WizardApp:
     def _collect_config(self) -> InstallerConfig:
         data: dict[str, object] = {key: var.get().strip() for key, var in self.vars.items()}
         data["compression"] = CompressionLevel(str(data["compression"]))
+        data["music_v_level"] = self._selected_music_level()
         volume = self._volume_value()
         data["music_volume"] = max(0, min(100, int(round(volume)))) if volume is not None else 40
         for key, var in self.bools.items():
@@ -1224,6 +1406,7 @@ class WizardApp:
         return InstallerConfig(**data)  # type: ignore[arg-type]
 
     def _apply_config(self, config: InstallerConfig) -> None:
+        self._stop_sample_playback()
         data = config.to_dict()
         self._loading = True
         try:
@@ -1233,6 +1416,11 @@ class WizardApp:
             for key, var in self.bools.items():
                 var.set(bool(data.get(key, False)))
             self.volume_var.set(float(data.get("music_volume", 40)))
+            try:
+                level = max(0, min(MP3_LEVEL_COUNT - 1, int(data.get("music_v_level", DEFAULT_MP3_LEVEL))))
+            except (TypeError, ValueError):
+                level = DEFAULT_MP3_LEVEL
+            self.music_level_var.set(_music_level_label(level))
         finally:
             self._loading = False
         self._folder_touched = bool(config.install_folder.strip())
@@ -1244,6 +1432,7 @@ class WizardApp:
         self.installer_preview_text()
         self._refresh_level_cards()
         self._refresh_color_widgets()
+        self._update_music_level_help()
         self._update_music_summary()
         self._refresh_preview()
         self._refresh_tools_status()
@@ -1283,7 +1472,8 @@ class WizardApp:
         for key in ("wizard_image", "small_image", "icon_file", "game_name", "version", "music_file",
                     "welcome_title", "welcome_text"):
             self.vars[key].trace_add("write", self._schedule_preview)
-        self.vars["music_file"].trace_add("write", lambda *_a: self._loading or self._update_music_summary())
+        self.vars["music_file"].trace_add("write", self._on_music_file_changed)
+        self.music_level_var.trace_add("write", self._on_music_level_changed)
         self.bools["music_autostart"].trace_add("write", self._schedule_preview)
         for key in ("music_loop", "music_autostart"):
             self.bools[key].trace_add("write", lambda *_a: self._loading or self._update_music_summary())
@@ -1292,6 +1482,8 @@ class WizardApp:
     # ------------------------------------------------------------------ navigation
 
     def _show_step(self, index: int) -> None:
+        if index != 2:
+            self._stop_sample_playback()
         self.current = index
         for page in self.pages:
             page.pack_forget()
@@ -1868,27 +2060,97 @@ class WizardApp:
         result = self.update_result
         if result is None or not result.release_url:
             return
+        self._open_url(result.release_url)
+
+    def _open_url(self, url: str) -> None:
         try:
-            webbrowser.open(result.release_url)
+            webbrowser.open(url)
         except Exception as exc:
             messagebox.showwarning(
                 "Could not open page",
-                f"Open this page yourself:\n{result.release_url}\n\n{exc}",
+                f"Open this page yourself:\n{url}\n\n{exc}",
                 parent=self.root,
             )
+
+    # ------------------------------------------------------------------ startup updates
+
+    def _start_startup_update_check(self) -> None:
+        if self.destroyed:
+            return
+        results: queue.Queue[tuple[str, object]] = queue.Queue()
+        self._startup_update_queue = results
+
+        def worker() -> None:
+            try:
+                results.put(("ok", check_for_update(__version__)))
+            except UpdateCheckError:
+                results.put(("error", None))
+            except Exception:
+                results.put(("error", None))
+
+        threading.Thread(
+            target=worker, daemon=True, name="packit-startup-update-check",
+        ).start()
+        self._startup_poll_id = self.root.after(150, self._poll_startup_updates)
+
+    def _poll_startup_updates(self) -> None:
+        self._startup_poll_id = None
+        results = self._startup_update_queue
+        if self.destroyed or results is None:
+            return
+        try:
+            kind, payload = results.get_nowait()
+        except queue.Empty:
+            self._startup_poll_id = self.root.after(150, self._poll_startup_updates)
+            return
+        self._startup_update_queue = None
+        if kind == "ok" and isinstance(payload, UpdateInfo) and payload.update_available:
+            self._show_startup_update_notice(payload)
+
+    def _show_startup_update_notice(self, info: UpdateInfo) -> None:
+        if self.destroyed or not info.update_available:
+            return
+        self.startup_update_result = info
+        self.update_notice_var.set(
+            f"PackIt {info.latest_version} is available. You have {info.current_version}."
+        )
+        if info.release_url:
+            self.update_notice_open_btn.pack(side="right", padx=(SPACE["sm"], 0))
+        else:
+            self.update_notice_open_btn.pack_forget()
+        if not self.update_notice.winfo_manager():
+            self.update_notice.pack(
+                side="top", fill="x", padx=SPACE["xxl"], pady=(0, SPACE["sm"]),
+                before=self.content,
+            )
+
+    def _dismiss_update_notice(self) -> None:
+        self.update_notice.pack_forget()
+        self.startup_update_result = None
+        self.update_notice_var.set("")
+
+    def _open_startup_update_page(self) -> None:
+        result = self.startup_update_result
+        if result is None or not result.release_url:
+            return
+        self._open_url(result.release_url)
 
     # ------------------------------------------------------------------ close
 
     def _destroy_now(self) -> None:
         if self.destroyed:
             return
+        self._stop_sample_playback()
         self.destroyed = True
         if self.about_window is not None:
             try:
                 self._close_about()
             except tk.TclError:
                 pass
-        for after_id in (self._poll_id, self._preview_after_id, self._about_poll_id):
+        self._startup_update_queue = None
+        for after_id in (
+            self._poll_id, self._preview_after_id, self._about_poll_id, self._startup_poll_id,
+        ):
             if after_id is not None:
                 try:
                     self.root.after_cancel(after_id)

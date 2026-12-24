@@ -32,6 +32,8 @@ const
   MusicLoop = __MUSIC_LOOP__;
   MusicAutoStart = __MUSIC_AUTOSTART__;
   MusicVolume = __MUSIC_VOLUME__;
+  SpeakerOnFile = '__SPEAKER_ON_FILE__';
+  SpeakerOffFile = '__SPEAKER_OFF_FILE__';
   WelcomeTitle = __WELCOME_TITLE__;
   WelcomeText = __WELCOME_TEXT__;
 
@@ -55,6 +57,7 @@ var
   ArcCancel: Boolean;
   ArcProgressPage: TOutputProgressWizardPage;
   MusicCheck: TNewCheckBox;
+  SpeakerImage: TBitmapImage;
   MusicOpened: Boolean;
   MciReturn: String;
 
@@ -256,12 +259,45 @@ begin
   MciCommand('seek PackItBgm to start');
 end;
 
+procedure UpdateSpeaker;
+begin
+  if SpeakerImage = nil then
+    Exit;
+  try
+    if MusicCheck.Checked then
+      SpeakerImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\' + SpeakerOnFile))
+    else
+      SpeakerImage.Bitmap.LoadFromFile(ExpandConstant('{tmp}\' + SpeakerOffFile));
+    SpeakerImage.Repaint;
+  except
+    Log('Could not load the music button image.');
+  end;
+end;
+
+procedure PositionSpeaker;
+begin
+  if SpeakerImage = nil then
+    Exit;
+  SpeakerImage.Left := ScaleX(6);
+  SpeakerImage.Top := WizardForm.ClientHeight - SpeakerImage.Height - ScaleY(6);
+  SpeakerImage.BringToFront;
+end;
+
 procedure MusicToggleClick(Sender: TObject);
 begin
   if MusicCheck.Checked then
     StartMusic
   else
     StopMusic;
+  UpdateSpeaker;
+end;
+
+procedure SpeakerClick(Sender: TObject);
+begin
+  if MusicCheck = nil then
+    Exit;
+  MusicCheck.Checked := not MusicCheck.Checked;
+  MusicToggleClick(Sender);
 end;
 
 procedure InitializeWizard;
@@ -281,6 +317,18 @@ begin
   MusicCheck.Caption := 'Play music during setup';
   MusicCheck.Checked := MusicAutoStart;
   MusicCheck.OnClick := @MusicToggleClick;
+  ExtractTemporaryFile(SpeakerOnFile);
+  ExtractTemporaryFile(SpeakerOffFile);
+  SpeakerImage := TBitmapImage.Create(WizardForm);
+  SpeakerImage.Parent := WizardForm;
+  SpeakerImage.Width := ScaleX(32);
+  SpeakerImage.Height := ScaleY(32);
+  SpeakerImage.Stretch := True;
+  SpeakerImage.Cursor := crHand;
+  SpeakerImage.OnClick := @SpeakerClick;
+  SpeakerImage.Visible := True;
+  PositionSpeaker;
+  UpdateSpeaker;
   if MusicAutoStart then
     StartMusic;
   Log(Format('Music ready: %s (volume %d)', [MusicFile, MusicVolume]));
@@ -380,6 +428,15 @@ def generate_iss(config: InstallerConfig, assets: BrandingAssets) -> str:
             f'Source: "{assets.music_rel}"; DestDir: "{{tmp}}"; DestName: "{music_name}"; '
             "Flags: dontcopy nocompression noencryption deleteafterinstall"
         )
+        if assets.speaker_on_rel and assets.speaker_off_rel:
+            for source_rel, dest_name in (
+                (assets.speaker_on_rel, "packit_speaker_on.bmp"),
+                (assets.speaker_off_rel, "packit_speaker_off.bmp"),
+            ):
+                lines.append(
+                    f'Source: "{source_rel}"; DestDir: "{{tmp}}"; DestName: "{dest_name}"; '
+                    "Flags: dontcopy nocompression noencryption deleteafterinstall"
+                )
 
     icon_lines: list[str] = []
     if config.start_menu_shortcut:
@@ -414,6 +471,12 @@ def generate_iss(config: InstallerConfig, assets: BrandingAssets) -> str:
         music_file = "packit_music" + assets.music_ext
     else:
         music_file = ""
+    if assets.music_rel and assets.speaker_on_rel and assets.speaker_off_rel:
+        speaker_on_file = "packit_speaker_on.bmp"
+        speaker_off_file = "packit_speaker_off.bmp"
+    else:
+        speaker_on_file = ""
+        speaker_off_file = ""
     music_type = "mpegvideo"
 
     welcome_title = " ".join(config.welcome_title.split())
@@ -425,6 +488,8 @@ def generate_iss(config: InstallerConfig, assets: BrandingAssets) -> str:
         .replace("__MUSIC_LOOP__", _pascal_bool(config.music_loop))
         .replace("__MUSIC_AUTOSTART__", _pascal_bool(config.music_autostart))
         .replace("__MUSIC_VOLUME__", str(max(0, min(100, int(config.music_volume))) * 10))
+        .replace("__SPEAKER_ON_FILE__", speaker_on_file)
+        .replace("__SPEAKER_OFF_FILE__", speaker_off_file)
         .replace("__WELCOME_TITLE__", _pascal_string(welcome_title))
         .replace("__WELCOME_TEXT__", _pascal_string(welcome_text))
     )

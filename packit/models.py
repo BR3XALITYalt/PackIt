@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from .audio import DEFAULT_MP3_LEVEL, MP3_LEVEL_COUNT
+
 DEFAULT_ACCENT = "#14B8A6"
 PRESET_COLORS = {
     "Teal": "#14B8A6",
@@ -130,6 +132,7 @@ class InstallerConfig:
     license_file: str = ""
 
     music_file: str = ""
+    music_v_level: int = DEFAULT_MP3_LEVEL
     music_loop: bool = True
     music_autostart: bool = True
     music_volume: int = 40
@@ -270,6 +273,13 @@ class InstallerConfig:
             path = Path(self.music_file).expanduser()
             if not path.is_file():
                 errors.append(f"Music file was not found: {self.music_file}")
+
+        try:
+            level = int(self.music_v_level)
+        except (TypeError, ValueError):
+            level = -1
+        if not 0 <= level < MP3_LEVEL_COUNT:
+            errors.append(f"MP3 V level must be from 0 to {MP3_LEVEL_COUNT - 1}.")
         return errors
 
     def validate(self) -> list[str]:
@@ -303,6 +313,13 @@ class InstallerConfig:
             clean["music_volume"] = max(0, min(100, int(clean.get("music_volume", 40))))
         except (TypeError, ValueError):
             clean["music_volume"] = 40
+
+        try:
+            clean["music_v_level"] = max(
+                0, min(MP3_LEVEL_COUNT - 1, int(clean.get("music_v_level", DEFAULT_MP3_LEVEL)))
+            )
+        except (TypeError, ValueError):
+            clean["music_v_level"] = DEFAULT_MP3_LEVEL
 
         for key, value in list(clean.items()):
             if value is None:

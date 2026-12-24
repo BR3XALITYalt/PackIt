@@ -71,10 +71,14 @@ To build the same exe on a Windows PC:
 ```powershell
 pip install -r requirements.txt pyinstaller
 python scripts/make_icon.py build/PackIt.ico
+if (-not (Test-Path "samples/160.mp3")) { python scripts/make_samples.py }
+New-Item -ItemType Directory -Force build/samples | Out-Null
+Copy-Item "samples/*.mp3" "build/samples"
 pyinstaller --noconfirm --clean --onefile --windowed --name PackIt `
   --icon build/PackIt.ico --hidden-import PIL._tkinter_finder `
   --add-data "vendor/freearc;vendor/freearc" `
-  --add-data "vendor/inno;vendor/inno" app.pyw
+  --add-data "vendor/inno;vendor/inno" `
+  --add-data "build/samples;samples" app.pyw
 ```
 
 The Windows exe includes the Inno Setup compiler from `vendor/inno/`. PackIt!
@@ -99,8 +103,9 @@ scaling.
    header logo, brand color and a `.txt` or `.rtf` license file. You can set the
    Welcome heading and Welcome message. Leave them empty for the default text.
    You can also add music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
-   PackIt! converts it to MP3 and lets you set loop, autostart and volume. The
-   preview shows the Welcome page.
+   PackIt! converts it to MP3 and lets you set loop, autostart and volume.
+   Pick an MP3 bitrate (160 kbps is the default), then press **Play sample** to
+   hear that quality. The preview shows the Welcome page.
 4. On the Shortcuts step, choose the Start Menu shortcut, desktop shortcut and
    launch after install options. Players see a license page only when you add a
    license file.
@@ -141,6 +146,8 @@ packit/
   models.py      project settings, validation, names, JSON save/load
   discovery.py   finds the bundled FreeArc, bundled Inno Setup or a newer ISCC.exe
   freearc.py     FreeArc command lines and console progress parsing
+  audio.py       MP3 conversion, CBR level map and sample paths
+  playback.py    Windows MCI sample playback
   images.py      built-in artwork, image fitting, icon/BMP/music placement
   iss.py         generates the Inno Setup script (including extraction code)
   builder.py     compress -> verify -> prepare art -> compile -> clean up
@@ -150,6 +157,8 @@ packit/
   gui.py         the Tkinter wizard
 vendor/freearc/  FreeArc 0.666 console tool, config, unarc.dll and licenses
 vendor/inno/     Inno Setup 6.7.4 compiler files and license
+samples/         Quality samples named by CBR bitrate, plus the source FLAC
+scripts/         Helper scripts, including MP3 sample generation
 tests/           tests for the core pieces, theme contrast and the GUI flow
 app.pyw          double-click launcher
 ```
@@ -159,10 +168,16 @@ FreeArc's `unarc.dll` with Inno Setup's `CreateCallback` support, so players do
 not need FreeArc installed. PackIt! saves wizard images as 24-bit BMP so Inno
 Setup 6.x can read them.
 
-PackIt! converts non-MP3 music to stereo MP3 at 44.1 kHz and 192 kbps constant
-bit rate with PyAV. Constant bit rate avoids seek and duration problems that
-some Windows MCI devices have with VBR files. The installer plays that MP3
-through Windows MCI, so players do not need extra audio codecs.
+PackIt! converts non-MP3 music to stereo MP3 at 44.1 kHz with PyAV. You can pick
+a CBR bitrate from 320 kbps down to 64 kbps. The default is 160 kbps. Constant
+bit rate avoids seek and duration problems that some Windows MCI devices have
+with VBR files. The installer plays that MP3 through Windows MCI, so players do
+not need extra audio codecs.
+
+The quality samples are in `samples/`, named by bitrate such as `samples/160.mp3`.
+They come from `samples/Dreams (Crushed Mix).flac`. The `MP3 quality samples`
+GitHub Action runs when the source or sample script changes, and converts the
+FLAC to CBR MP3 files only when needed.
 
 FreeArc is distributed under GPLv2; see `vendor/freearc/LICENSE.txt` and
 `vendor/freearc/GPL-2.0.txt`. Inno Setup is included in the Windows packages

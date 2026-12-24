@@ -1,12 +1,14 @@
-# PackIt 1.0.2
+# PackIt 1.1.0
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
 
-This release adds an About button at the bottom of the navigation rail. The
-About dialog shows the app version, bundled tools and license, and checks GitHub
-for a newer release. The dialog and update status follow Material Design 3.
-This release also includes the zipper icon and README updates from 1.0.1.
+This release adds a bitrate choice for background music. Pick a CBR bitrate
+from 320 kbps down to 64 kbps. The default is 160 kbps. Press **Play sample** to
+hear the selected bitrate before you build. The installer footer now has a
+music button with a green speaker when music plays and a red crossed speaker
+when music is muted. PackIt also shows a small notice at startup when a newer
+release is available.
 
 ## Download
 
@@ -33,8 +35,15 @@ Inno Setup or FFmpeg.
 - Step pages scroll when the window is small or display scaling is high, so no
   control is cut off by the footer.
 - Optional music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
-  PackIt converts non-MP3 music to MP3, with loop, autostart and volume
-  settings.
+  PackIt converts non-MP3 music to stereo CBR MP3 with a bitrate choice from
+  320 kbps to 64 kbps. The default is 160 kbps. Loop, autostart and volume
+  settings are included.
+- Each music bitrate has a sample in `samples/` named by its bitrate, such as
+  `samples/160.mp3`. The **Play sample** button plays the sample for the
+  selected bitrate.
+- The setup footer has a music button. Click the green speaker to mute music,
+  and click the red crossed speaker to play music again.
+- A startup update notice appears when a newer release is available.
 - Start Menu shortcut, desktop shortcut, launch after install, extraction
   progress and cancel.
 - Save and open project files as `.packit.json`.

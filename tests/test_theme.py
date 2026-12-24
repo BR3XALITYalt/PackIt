@@ -12,6 +12,7 @@ TEXT_PAIRS = [
     ("primary", "surface"),
     ("primary", "surface_container_low"),
     ("primary", "secondary_container"),
+    ("primary", "primary_container"),
     ("on_surface", "surface"),
     ("on_surface", "surface_container_low"),
     ("on_surface", "surface_container_lowest"),

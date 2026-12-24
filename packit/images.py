@@ -15,6 +15,10 @@ WIZARD_SIZE = (404, 772)   # 164:314 aspect ratio at 2x for sharp high-DPI outpu
 SMALL_SIZE = (256, 256)
 ICON_SIZE = (256, 256)
 ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+SPEAKER_ICON_SIZE = (64, 64)
+SPEAKER_ON_COLOR = (27, 107, 58)
+SPEAKER_OFF_COLOR = (179, 38, 30)
+SPEAKER_BG = (240, 240, 240)
 
 NAVY = (11, 18, 32)
 WHITE = (255, 255, 255)
@@ -172,6 +176,36 @@ def make_default_wizard(accent: tuple[int, int, int]) -> Image.Image:
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
+def make_speaker_icon(active: bool) -> Image.Image:
+    """Return the installer footer music button in the FitGirl style."""
+    width, height = SPEAKER_ICON_SIZE
+    scale = 4
+    image = Image.new("RGB", (width * scale, height * scale), SPEAKER_BG)
+    draw = ImageDraw.Draw(image)
+    color = SPEAKER_ON_COLOR if active else SPEAKER_OFF_COLOR
+
+    def s(value: float) -> int:
+        return round(value * scale)
+
+    stroke = max(1, s(4))
+    draw.rounded_rectangle([s(8), s(25), s(21), s(39)], radius=s(3),
+                           outline=color, width=stroke)
+    cone = [(20, 24), (34, 11), (37, 12), (38, 15), (38, 49), (37, 52), (34, 53), (20, 40)]
+    draw.line([(s(x), s(y)) for x, y in cone], fill=color, width=stroke, joint="curve")
+
+    if active:
+        for x0, y0, x1, y1 in ((37, 25, 45, 39), (38, 19, 54, 45), (38, 12, 62, 52)):
+            draw.arc([s(x0), s(y0), s(x1), s(y1)], start=-52, end=52, fill=color, width=stroke)
+    else:
+        cross = [((44, 23), (56, 37)), ((56, 23), (44, 37))]
+        for (x0, y0), (x1, y1) in cross:
+            draw.line([(s(x0), s(y0)), (s(x1), s(y1))], fill=color, width=stroke)
+            for x, y in ((x0, y0), (x1, y1)):
+                draw.ellipse([s(x) - stroke // 2, s(y) - stroke // 2,
+                              s(x) + stroke // 2, s(y) + stroke // 2], fill=color)
+    return image.resize(SPEAKER_ICON_SIZE, Image.Resampling.LANCZOS)
+
+
 def make_default_small(accent: tuple[int, int, int]) -> Image.Image:
     """Return the built-in square header logo as an opaque image."""
     size = 256
@@ -256,6 +290,8 @@ class BrandingAssets:
     small_rel: str
     music_rel: str | None = None
     music_ext: str = ""
+    speaker_on_rel: str | None = None
+    speaker_off_rel: str | None = None
     license_rel: str | None = None
 
 
@@ -283,7 +319,7 @@ def load_preview(config: InstallerConfig) -> BrandingPreview:
     return BrandingPreview(accent=accent, wizard=wizard, small=small, icon=icon)
 
 
-def _prepare_music(source: Path, dest_dir: Path) -> tuple[str, str]:
+def _prepare_music(source: Path, dest_dir: Path, level: int) -> tuple[str, str]:
     name = "music.mp3"
     target = dest_dir / name
     if source.suffix.lower() == ".mp3":
@@ -293,7 +329,7 @@ def _prepare_music(source: Path, dest_dir: Path) -> tuple[str, str]:
             raise AssetError(f"Could not copy the music file: {exc}") from exc
     else:
         try:
-            convert_to_mp3(source, target)
+            convert_to_mp3(source, target, level=level)
         except AudioError as exc:
             raise AssetError(str(exc)) from exc
     return name, ".mp3"
@@ -337,8 +373,19 @@ def prepare_branding(config: InstallerConfig, stage_dir: Path) -> BrandingAssets
 
     music_name = None
     music_ext = ""
+    speaker_on_rel = None
+    speaker_off_rel = None
     if config.music_file:
-        music_name, music_ext = _prepare_music(Path(config.music_file).expanduser(), assets)
+        music_name, music_ext = _prepare_music(
+            Path(config.music_file).expanduser(), assets, config.music_v_level
+        )
+        try:
+            make_speaker_icon(True).save(assets / "speaker_on.bmp", format="BMP")
+            make_speaker_icon(False).save(assets / "speaker_off.bmp", format="BMP")
+        except OSError as exc:
+            raise AssetError(f"Could not save the music button artwork: {exc}") from exc
+        speaker_on_rel = r"assets\speaker_on.bmp"
+        speaker_off_rel = r"assets\speaker_off.bmp"
 
     license_name = None
     if config.license_file:
@@ -351,6 +398,8 @@ def prepare_branding(config: InstallerConfig, stage_dir: Path) -> BrandingAssets
         small_rel="assets\\small.bmp",
         music_rel=f"assets\\{music_name}" if music_name else None,
         music_ext=music_ext,
+        speaker_on_rel=speaker_on_rel,
+        speaker_off_rel=speaker_off_rel,
         license_rel=f"assets\\{license_name}" if license_name else None,
     )
 

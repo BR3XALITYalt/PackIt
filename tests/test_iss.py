@@ -9,6 +9,8 @@ def assets(**overrides) -> BrandingAssets:
         icon_rel=r"assets\icon.ico",
         wizard_rel=r"assets\wizard.bmp",
         small_rel=r"assets\small.bmp",
+        speaker_on_rel=r"assets\speaker_on.bmp",
+        speaker_off_rel=r"assets\speaker_off.bmp",
     )
     values.update(overrides)
     return BrandingAssets(**values)
@@ -70,6 +72,12 @@ def test_optional_features_are_included_or_omitted():
     assert "MusicLoop = True" in text
     assert "MusicAutoStart = False" in text
     assert "MusicVolume = 800" in text
+    assert 'Source: "assets\\speaker_on.bmp"' in text
+    assert 'Source: "assets\\speaker_off.bmp"' in text
+    assert 'DestName: "packit_speaker_on.bmp"' in text
+    assert 'DestName: "packit_speaker_off.bmp"' in text
+    assert "SpeakerOnFile = 'packit_speaker_on.bmp'" in text
+    assert "SpeakerOffFile = 'packit_speaker_off.bmp'" in text
 
 
 def test_no_music_variant():
@@ -77,6 +85,8 @@ def test_no_music_variant():
     assert "MusicFile = ''" in silent
     assert "MusicType = 'mpegvideo'" in silent
     assert "packit_music" not in silent
+    assert "packit_speaker" not in silent
+    assert "SpeakerOnFile = ''" in silent
     assert "WizardSilent" in silent
 
 
@@ -110,6 +120,12 @@ def test_embedded_pascal_uses_clean_extraction_and_cancel():
     assert "CurPageChanged" in code
     assert "mciSendStringW@winmm.dll" in code
     assert "WizardSilent" in code
+    assert "SpeakerImage: TBitmapImage" in code
+    assert "SpeakerImage.Parent := WizardForm" in code
+    assert "SpeakerImage.OnClick := @SpeakerClick" in code
+    assert "SpeakerImage.Top := WizardForm.ClientHeight" in code
+    assert "SpeakerImage.Bitmap.LoadFromFile" in code
+    assert "SpeakerClick" in code
 
 
 def test_no_pascal_line_starts_with_section_bracket():

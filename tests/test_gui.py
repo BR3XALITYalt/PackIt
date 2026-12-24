@@ -23,7 +23,7 @@ def app():
     except tk.TclError as exc:
         pytest.skip(f"Tk display is not available: {exc}")
     root.geometry("1180x800+0+0")
-    application = WizardApp(root)
+    application = WizardApp(root, startup_update_check=False)
     root.update()
     yield application
     try:
@@ -158,6 +158,57 @@ def test_color_volume_and_music_summary(app, tmp_path, game):
     app.vars["music_file"].set("")
     app._refresh_preview()
     assert app.preview_music_row.winfo_manager() == ""
+
+
+def test_music_level_defaults_to_v4_and_plays_selected_sample(app, tmp_path, game, monkeypatch):
+    samples = {level: tmp_path / f"sample-{level}.mp3" for level in range(10)}
+    for sample in samples.values():
+        sample.write_bytes(b"ID3fake")
+    monkeypatch.setattr(gui, "sample_path_for_level", lambda level: samples[level])
+    played: list[Path] = []
+    stopped: list[bool] = []
+    monkeypatch.setattr(app._sample_player, "play", lambda path: played.append(Path(path)))
+    monkeypatch.setattr(app._sample_player, "stop", lambda: stopped.append(True))
+    monkeypatch.setattr(app._sample_player, "is_playing", lambda: True)
+
+    app._apply_config(make_config(tmp_path, game))
+    stopped.clear()
+
+    assert app._collect_config().music_v_level == 4
+    assert app.music_level_var.get() == gui._music_level_label(4)
+    assert tuple(app.music_level_combo.cget("values")) == (
+        "320 kbps", "256 kbps", "224 kbps", "192 kbps", "160 kbps",
+        "128 kbps", "112 kbps", "96 kbps", "80 kbps", "64 kbps",
+    )
+    assert app.music_level_var.get() == "160 kbps"
+    assert "160 kbps CBR" in app.music_summary_var.get()
+    assert app.play_sample_btn.text == "Play sample"
+
+    app.play_sample_btn.invoke()
+    assert played == [samples[4]]
+    assert app.play_sample_btn.text == "Stop"
+    app.play_sample_btn.invoke()
+    assert app.play_sample_btn.text == "Play sample"
+    assert played == [samples[4]]
+    assert stopped
+
+    app.music_level_var.set(gui._music_level_label(0))
+    assert app._collect_config().music_v_level == 0
+    assert "320 kbps CBR" in app.music_summary_var.get()
+    app.play_sample_btn.invoke()
+    assert played[-1] == samples[0]
+    app.music_level_var.set(gui._music_level_label(9))
+    assert app.play_sample_btn.text == "Play sample"
+    assert app._collect_config().music_v_level == 9
+
+
+def test_play_sample_warns_when_sample_is_missing(app, tmp_path, monkeypatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(gui.messagebox, "showwarning", lambda title, message, **kw: warnings.append(message))
+    monkeypatch.setattr(gui, "sample_path_for_level", lambda level: tmp_path / "missing.mp3")
+    app.play_sample_btn.invoke()
+    assert warnings and "not in the samples folder" in warnings[0]
+    assert app.play_sample_btn.text == "Play sample"
 
 
 def test_artwork_page_scrolls_when_it_is_taller_than_the_window(app):
@@ -574,6 +625,61 @@ def test_about_dialog_shows_update_error(app, monkeypatch):
     assert app.update_check_btn.enabled is True
     assert app.update_open_btn.winfo_manager() == ""
     app._close_about()
+
+
+def test_startup_update_check_shows_notice(monkeypatch):
+    current = gui.__version__
+    info = gui.UpdateInfo(
+        current_version=current, latest_version="9.9.9",
+        release_url="https://example.test/releases/v9.9.9", update_available=True,
+    )
+    calls = []
+    monkeypatch.setattr(gui, "check_for_update", lambda version: calls.append(version) or info)
+    opened = []
+    monkeypatch.setattr(gui.webbrowser, "open", lambda url: opened.append(url) or True)
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk display is not available: {exc}")
+    root.geometry("1180x800+0+0")
+    application = WizardApp(root)
+    try:
+        root.update()
+        assert wait_until(root, lambda: application.update_notice.winfo_manager() == "pack")
+        assert calls == [current]
+        assert application.update_notice_var.get() == (
+            f"PackIt 9.9.9 is available. You have {current}."
+        )
+        assert application.update_notice_lbl.cget("bg") == COLORS.primary_container
+        assert application.update_notice_open_btn.winfo_manager() == "pack"
+
+        application.update_notice_open_btn.invoke()
+        assert opened == ["https://example.test/releases/v9.9.9"]
+        application.update_notice_dismiss_btn.invoke()
+        root.update()
+        assert application.update_notice.winfo_manager() == ""
+        assert application.startup_update_result is None
+    finally:
+        application._destroy_now()
+
+
+def test_startup_update_check_stays_quiet(app, monkeypatch):
+    current = gui.__version__
+    monkeypatch.setattr(
+        gui, "check_for_update",
+        lambda version: gui.UpdateInfo(version, version, "https://example.test", False),
+    )
+    app._start_startup_update_check()
+    assert wait_until(app.root, lambda: app._startup_update_queue is None)
+    assert app.update_notice.winfo_manager() == ""
+
+    def fail(version):
+        raise gui.UpdateCheckError("Offline test.")
+
+    monkeypatch.setattr(gui, "check_for_update", fail)
+    app._start_startup_update_check()
+    assert wait_until(app.root, lambda: app._startup_update_queue is None)
+    assert app.update_notice.winfo_manager() == ""
 
 
 def test_ui_copy_avoids_slop_patterns():

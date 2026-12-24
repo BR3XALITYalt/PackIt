@@ -4,7 +4,16 @@ from pathlib import Path
 import av
 import pytest
 
-from packit.audio import MP3_BITRATE_KBPS, MP3_SAMPLE_RATE, AudioError, convert_to_mp3
+from packit.audio import (
+    DEFAULT_MP3_LEVEL,
+    MP3_LEVEL_COUNT,
+    MP3_SAMPLE_RATE,
+    AudioError,
+    convert_to_mp3,
+    encode_cbr_mp3,
+    mp3_bitrate_for_level,
+    sample_path_for_level,
+)
 
 
 def write_tone(path: Path, codec: str, layout: str = "mono", rate: int = 48000) -> None:
@@ -70,19 +79,58 @@ def test_common_audio_formats_become_cbr_mp3(tmp_path, extension, codec):
 
     convert_to_mp3(source, target)
 
+    expected_bitrate = mp3_bitrate_for_level(DEFAULT_MP3_LEVEL)
     assert target.is_file()
     with av.open(str(target), mode="r") as container:
         stream = container.streams.audio[0]
         assert stream.codec_context.name.startswith("mp3")
         assert stream.codec_context.sample_rate == MP3_SAMPLE_RATE
         assert stream.codec_context.layout.name == "stereo"
-        assert stream.codec_context.bit_rate == MP3_BITRATE_KBPS * 1000
+        assert stream.codec_context.bit_rate == expected_bitrate * 1000
     data = target.read_bytes()
     frames, bitrates = mp3_frame_bitrates(data)
     assert frames > 0
-    assert bitrates == {MP3_BITRATE_KBPS * 1000}
+    assert bitrates == {expected_bitrate * 1000}
     assert b"Info" in data
     assert b"Xing" not in data
+
+
+def test_v_levels_map_to_regular_cbr_bitrates():
+    assert MP3_LEVEL_COUNT == 10
+    assert DEFAULT_MP3_LEVEL == 4
+    assert [mp3_bitrate_for_level(level) for level in range(MP3_LEVEL_COUNT)] == [
+        320, 256, 224, 192, 160, 128, 112, 96, 80, 64,
+    ]
+    assert sample_path_for_level(4).name == "160.mp3"
+    assert sample_path_for_level(0).name == "320.mp3"
+    assert sample_path_for_level(9).name == "64.mp3"
+
+
+def test_non_default_v_level_changes_the_cbr_bitrate(tmp_path):
+    source = tmp_path / "tune.wav"
+    write_tone(source, "pcm_s16le")
+    target = tmp_path / "stage" / "music.mp3"
+
+    convert_to_mp3(source, target, level=9)
+
+    expected_bitrate = mp3_bitrate_for_level(9) * 1000
+    _frames, bitrates = mp3_frame_bitrates(target.read_bytes())
+    assert bitrates == {expected_bitrate}
+    assert "64.mp3" in sample_path_for_level(9).name
+
+
+def test_invalid_v_level_and_cbr_bitrate_are_rejected(tmp_path):
+    source = tmp_path / "tune.wav"
+    write_tone(source, "pcm_s16le")
+    target = tmp_path / "stage" / "music.mp3"
+
+    with pytest.raises(AudioError, match="V level"):
+        mp3_bitrate_for_level(10)
+    with pytest.raises(AudioError, match="V level"):
+        convert_to_mp3(source, target, level=-1)
+    with pytest.raises(AudioError, match="Unsupported MP3 CBR bitrate"):
+        encode_cbr_mp3(source, target, 100)
+    assert not target.exists()
 
 
 def test_invalid_audio_raises_and_removes_partial_output(tmp_path):

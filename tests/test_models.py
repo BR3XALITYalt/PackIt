@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from packit.audio import DEFAULT_MP3_LEVEL
 from packit.models import (
     CompressionLevel,
     InstallerConfig,
@@ -132,7 +133,7 @@ def test_round_trip_json():
         output_dir="/out", compression=CompressionLevel.MAXIMUM, verify_archive=False,
         brand_color="#8B5CF6", icon_file="/a.ico", wizard_image="/b.png",
         small_image="/c.png", welcome_title="Welcome to Quest", welcome_text="Line one\nLine two",
-        license_file="/d.txt", music_file="/e.mp3",
+        license_file="/d.txt", music_file="/e.mp3", music_v_level=7,
         music_loop=False, music_autostart=False, music_volume=75,
         start_menu_shortcut=False, desktop_shortcut=True, launch_after_install=False,
         iscc_path="/tools/ISCC.exe",
@@ -140,6 +141,7 @@ def test_round_trip_json():
     data = config.to_dict()
     assert data["compression"] == "maximum"
     assert data["welcome_text"] == "Line one\nLine two"
+    assert data["music_v_level"] == 7
     assert InstallerConfig.from_dict(data) == config
 
 
@@ -148,6 +150,7 @@ def test_from_dict_is_forgiving():
         "game_name": "Quest",
         "compression": "turbo",
         "music_volume": 999,
+        "music_v_level": "bad",
         "unknown_key": "ignored",
         "publisher": None,
         "desktop_shortcut": 1,
@@ -155,5 +158,10 @@ def test_from_dict_is_forgiving():
     assert config.game_name == "Quest"
     assert config.compression is CompressionLevel.BALANCED
     assert config.music_volume == 100
+    assert config.music_v_level == DEFAULT_MP3_LEVEL
     assert config.publisher == ""
     assert config.desktop_shortcut is True
+    config = InstallerConfig.from_dict({"music_v_level": 99})
+    assert config.music_v_level == 9
+    bad_level = InstallerConfig(music_v_level=10)
+    assert "MP3 V level" in "\n".join(bad_level.validate_branding())
