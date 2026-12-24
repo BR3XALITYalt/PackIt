@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
 from typing import Callable
@@ -34,6 +35,7 @@ from .models import (
     sanitize_file_name,
 )
 from .theme import COLORS, SPACE, TYPE_SCALE, blend
+from .updates import UpdateCheckError, UpdateInfo, check_for_update
 from .widgets import (
     M3Button,
     M3Check,
@@ -89,6 +91,11 @@ class WizardApp:
         self._rail_logo_photo: ImageTk.PhotoImage | None = None
         self._rail_photos: list[ImageTk.PhotoImage] = []
         self.rail_items: list[dict[str, object]] = []
+        self.about_window: tk.Toplevel | None = None
+        self._about_poll_id: str | None = None
+        self._about_update_queue: queue.Queue[tuple[str, object]] | None = None
+        self._about_icon_photo: ImageTk.PhotoImage | None = None
+        self.update_result: UpdateInfo | None = None
 
         self._setup_fonts()
         self._setup_window()
@@ -337,6 +344,8 @@ class WizardApp:
         self._rail_status_labels = {key: lbl for key, _mark, lbl in status_rows}
         self._label(bottom, f"PackIt {__version__}  GPLv3", "label_small",
                     fg=COLORS.on_surface_variant, bg=rail_bg, anchor="w").pack(fill="x", pady=(4, 0))
+        self.about_btn = self._button(bottom, "About", self._open_about, kind="outlined", compact=True)
+        self.about_btn.pack(anchor="w", pady=(8, 0))
 
     def _activate_rail(self, index: int, canvas: tk.Canvas) -> None:
         canvas.focus_set()
@@ -1592,13 +1601,227 @@ class WizardApp:
         except OSError as exc:
             messagebox.showwarning("Could not open folder", f"Open this folder yourself:\n{folder}\n\n{exc}", parent=self.root)
 
+    # ------------------------------------------------------------------ about
+
+    def _open_about(self) -> None:
+        existing = self.about_window
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    existing.focus_set()
+                    return
+            except tk.TclError:
+                pass
+        window = tk.Toplevel(self.root)
+        window.title("About PackIt!")
+        window.configure(bg=COLORS.surface)
+        window.resizable(False, False)
+        window.transient(self.root)
+        window.protocol("WM_DELETE_WINDOW", self._close_about)
+        window.bind("<Escape>", lambda _e: self._close_about())
+        self.about_window = window
+        self.update_result = None
+        self._about_poll_id = None
+        self._about_update_queue = None
+
+        body = tk.Frame(window, bg=COLORS.surface)
+        body.pack(fill="both", expand=True, padx=24, pady=20)
+
+        header = tk.Frame(body, bg=COLORS.surface)
+        header.pack(fill="x")
+        primary_rgb = tuple(int(COLORS.primary[i:i + 2], 16) for i in (1, 3, 5))
+        try:
+            icon = make_default_icon(primary_rgb).resize((56, 56), Image.LANCZOS)
+            self._about_icon_photo = ImageTk.PhotoImage(icon)
+            tk.Label(header, image=self._about_icon_photo, bg=COLORS.surface, bd=0).pack(side="left")
+        except Exception:
+            self._about_icon_photo = None
+        titles = tk.Frame(header, bg=COLORS.surface)
+        titles.pack(side="left", padx=(14, 0), fill="x", expand=True)
+        self.about_title_lbl = self._label(titles, "PackIt!", "headline", anchor="w")
+        self.about_title_lbl.pack(anchor="w")
+        self.about_version_lbl = self._label(titles, f"Version {__version__}", "body_medium",
+                                             fg=COLORS.on_surface_variant, anchor="w")
+        self.about_version_lbl.pack(anchor="w", pady=(1, 0))
+
+        self._label(
+            body,
+            "PackIt repacks your game files and builds a Windows installer with the bundled FreeArc and Inno Setup.",
+            "body_medium", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=430,
+        ).pack(fill="x", pady=(14, 12))
+
+        info = tk.Frame(body, bg=COLORS.surface_container_low)
+        info.pack(fill="x")
+        info_rows = (
+            ("Purpose", "Personal game repacking and Windows installer builds."),
+            ("Bundled tools", "FreeArc and the Inno Setup compiler are included."),
+            ("License", "GPLv3. The generated installer is not code signed."),
+            ("Use", "Only repack game files you own or have permission to distribute."),
+        )
+        for index, (title, value) in enumerate(info_rows):
+            row = tk.Frame(info, bg=COLORS.surface_container_low)
+            row.pack(fill="x", padx=12, pady=(8 if index == 0 else 4, 8 if index == len(info_rows) - 1 else 4))
+            self._label(row, title, "label_small", fg=COLORS.on_surface_variant,
+                        bg=COLORS.surface_container_low, width=13, anchor="nw").pack(side="left", anchor="n")
+            self._label(row, value, "body_small", bg=COLORS.surface_container_low,
+                        justify="left", anchor="w", wraplength=330).pack(side="left", fill="x", expand=True)
+
+        self._label(body, "Updates", "title_medium").pack(anchor="w", pady=(14, 2))
+        self.update_status_var = tk.StringVar(value="Not checked yet.")
+        self.update_status_lbl = self._label(
+            body, "", "body_small", fg=COLORS.on_surface_variant,
+            textvariable=self.update_status_var, justify="left", anchor="w", wraplength=430,
+        )
+        self.update_status_lbl.pack(fill="x")
+        update_row = tk.Frame(body, bg=COLORS.surface)
+        update_row.pack(fill="x", pady=(8, 0))
+        self.update_check_btn = self._button(
+            update_row, "Check for updates", self._start_update_check, kind="outlined", compact=True,
+        )
+        self.update_check_btn.pack(side="left")
+        self.update_open_btn = self._button(
+            update_row, "Open download page", self._open_update_page, kind="filled", compact=True,
+        )
+
+        footer = tk.Frame(body, bg=COLORS.surface)
+        footer.pack(fill="x", pady=(16, 0))
+        self.about_close_btn = self._button(footer, "Close", self._close_about, kind="filled")
+        self.about_close_btn.pack(side="right")
+
+        window.update_idletasks()
+        width = 480
+        height = max(window.winfo_reqheight(), 420) + 16
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 2)
+        window.geometry(f"{width}x{height}+{x}+{y}")
+        self.about_close_btn.focus_set()
+        self._start_update_check()
+
+    def _close_about(self) -> None:
+        window = self.about_window
+        if window is None:
+            return
+        poll_id = self._about_poll_id
+        self._about_poll_id = None
+        self._about_update_queue = None
+        self.update_result = None
+        if poll_id is not None:
+            try:
+                window.after_cancel(poll_id)
+            except tk.TclError:
+                pass
+        self.about_window = None
+        try:
+            window.destroy()
+        except tk.TclError:
+            pass
+
+    def _start_update_check(self) -> None:
+        window = self.about_window
+        if window is None or not hasattr(self, "update_check_btn"):
+            return
+        try:
+            if not window.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if self._about_poll_id is not None:
+            try:
+                window.after_cancel(self._about_poll_id)
+            except tk.TclError:
+                pass
+            self._about_poll_id = None
+        results: queue.Queue[tuple[str, object]] = queue.Queue()
+        self._about_update_queue = results
+        self.update_result = None
+        self.update_open_btn.pack_forget()
+        self.update_check_btn.set_text("Checking...")
+        self._set_enabled(self.update_check_btn, False)
+        self.update_status_var.set("Checking for updates...")
+
+        def worker() -> None:
+            try:
+                results.put(("ok", check_for_update(__version__)))
+            except UpdateCheckError as exc:
+                results.put(("error", str(exc)))
+            except Exception:
+                results.put(("error", "Try again later."))
+
+        threading.Thread(target=worker, daemon=True, name="packit-update-check").start()
+        self._about_poll_id = window.after(100, self._poll_about_updates)
+
+    def _poll_about_updates(self) -> None:
+        self._about_poll_id = None
+        window = self.about_window
+        results = self._about_update_queue
+        if window is None or results is None:
+            return
+        try:
+            if not window.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        try:
+            kind, payload = results.get_nowait()
+        except queue.Empty:
+            self._about_poll_id = window.after(100, self._poll_about_updates)
+            return
+        self._about_update_queue = None
+        self._finish_update_check(kind, payload)
+
+    def _finish_update_check(self, kind: str, payload: object) -> None:
+        window = self.about_window
+        if window is None:
+            return
+        try:
+            if not window.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        self.update_check_btn.set_text("Check again")
+        self._set_enabled(self.update_check_btn, True)
+        if kind == "ok" and isinstance(payload, UpdateInfo):
+            self.update_result = payload
+            if payload.update_available:
+                self.update_status_var.set(
+                    f"Version {payload.latest_version} is available. You have {payload.current_version}."
+                )
+                if payload.release_url:
+                    self.update_open_btn.pack(side="left", padx=(8, 0))
+                else:
+                    self.update_open_btn.pack_forget()
+            else:
+                self.update_status_var.set(f"You have the latest version ({payload.current_version}).")
+                self.update_open_btn.pack_forget()
+        else:
+            self.update_result = None
+            detail = str(payload).strip()
+            self.update_status_var.set(
+                f"Could not check for updates. {detail}" if detail else "Could not check for updates."
+            )
+            self.update_open_btn.pack_forget()
+
+    def _open_update_page(self) -> None:
+        result = self.update_result
+        if result is None or not result.release_url:
+            return
+        try:
+            webbrowser.open(result.release_url)
+        except Exception as exc:
+            messagebox.showwarning(
+                "Could not open page",
+                f"Open this page yourself:\n{result.release_url}\n\n{exc}",
+                parent=self.root,
+            )
+
     # ------------------------------------------------------------------ close
 
     def _destroy_now(self) -> None:
         if self.destroyed:
             return
         self.destroyed = True
-        for after_id in (self._poll_id, self._preview_after_id):
+        for after_id in (self._poll_id, self._preview_after_id, self._about_poll_id):
             if after_id is not None:
                 try:
                     self.root.after_cancel(after_id)

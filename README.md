@@ -111,6 +111,9 @@ scaling.
 Save and open your settings as a small `.packit.json` project file from the top
 bar (or with `Ctrl+S` and `Ctrl+O`).
 
+The **About** button at the bottom of the rail shows the app version, bundled
+tools and license. It also checks GitHub for a newer release.
+
 ![PackIt! Artwork step](docs/screenshots/step3.png)
 
 ## What the finished installer does

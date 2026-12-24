@@ -88,6 +88,8 @@ def test_starts_on_game_step(app):
     assert "FreeArc 0.666" in app.sidebar_arc_var.get()
     assert app.preview_side is not None
     assert app.rail_items and len(app.rail_items) == 5
+    assert app.about_btn.text == "About"
+    assert app.about_btn.winfo_manager() == "pack"
 
 
 def test_title_autofill_and_manual_overrides(app):
@@ -502,6 +504,52 @@ def test_text_field_geometry_follows_scaled_font_metrics(app):
     finally:
         app.root.tk.call("tk", "scaling", old_scaling)
         app.root.update_idletasks()
+
+
+def test_about_dialog_shows_info_and_update(app, monkeypatch):
+    info = gui.UpdateInfo(
+        current_version="1.0.1", latest_version="1.0.2",
+        release_url="https://example.test/releases/v1.0.2", update_available=True,
+    )
+    calls = []
+    monkeypatch.setattr(gui, "check_for_update", lambda version: calls.append(version) or info)
+    opened = []
+    monkeypatch.setattr(gui.webbrowser, "open", lambda url: opened.append(url) or True)
+
+    app.about_btn.invoke()
+    assert app.about_window is not None
+    app.root.update()
+    assert app.about_title_lbl.cget("text") == "PackIt!"
+    assert app.about_version_lbl.cget("text") == "Version 1.0.1"
+    assert wait_until(app.root, lambda: "1.0.2 is available" in app.update_status_var.get())
+    pump(app.root, rounds=3)
+
+    assert calls == ["1.0.1"]
+    assert app.update_result is info
+    assert app.update_check_btn.text == "Check again"
+    assert app.update_check_btn.enabled is True
+    assert app.update_open_btn.winfo_manager() == "pack"
+    app._open_update_page()
+    assert opened == ["https://example.test/releases/v1.0.2"]
+
+    app._close_about()
+    assert app.about_window is None
+
+
+def test_about_dialog_shows_update_error(app, monkeypatch):
+    def fail(version):
+        raise gui.UpdateCheckError("Offline test.")
+
+    monkeypatch.setattr(gui, "check_for_update", fail)
+    app._open_about()
+    assert wait_until(app.root, lambda: "Could not check for updates. Offline test." == app.update_status_var.get())
+    pump(app.root, rounds=3)
+
+    assert app.update_result is None
+    assert app.update_check_btn.text == "Check again"
+    assert app.update_check_btn.enabled is True
+    assert app.update_open_btn.winfo_manager() == ""
+    app._close_about()
 
 
 def test_ui_copy_avoids_slop_patterns():
