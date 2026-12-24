@@ -102,9 +102,15 @@ def make_default_icon(accent: tuple[int, int, int]) -> Image.Image:
         _with_alpha(contrast, 190),
         _with_alpha(contrast, 130),
     )
-    # A small zip pull gives the package a game-archive feel.
-    draw.rounded_rectangle([152, 102, 176, 128], radius=6, fill=_with_alpha(NAVY, 215))
-    draw.rectangle([160, 111, 168, 119], fill=_with_alpha(WHITE, 220))
+    # A zipper track, teeth, slider and pull ring give the package a game-archive feel.
+    draw.rounded_rectangle([159, 104, 177, 186], radius=5, fill=_with_alpha(NAVY, 205))
+    for index in range(7):
+        y = 110 + index * 10
+        x0 = 156 if index % 2 == 0 else 168
+        draw.rounded_rectangle([x0, y, x0 + 12, y + 5], radius=2, fill=_with_alpha(WHITE, 230))
+    draw.rounded_rectangle([155, 180, 181, 197], radius=6, fill=_with_alpha(NAVY, 240))
+    draw.rounded_rectangle([159, 194, 177, 228], radius=9, fill=_with_alpha(NAVY, 240))
+    draw.rounded_rectangle([164, 201, 172, 220], radius=4, fill=(0, 0, 0, 0))
     return Image.alpha_composite(icon, overlay)
 
 
