@@ -16,6 +16,12 @@ def _pascal_bool(value: bool) -> str:
     return "True" if value else "False"
 
 
+def _pascal_string(value: str) -> str:
+    """Quote a string for Pascal code, keeping line breaks with #13#10."""
+    lines = value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "#13#10".join("'" + line.replace("'", "''") + "'" for line in lines)
+
+
 _PASCAL_CODE = r"""
 [Code]
 const
@@ -26,6 +32,8 @@ const
   MusicLoop = __MUSIC_LOOP__;
   MusicAutoStart = __MUSIC_AUTOSTART__;
   MusicVolume = __MUSIC_VOLUME__;
+  WelcomeTitle = __WELCOME_TITLE__;
+  WelcomeText = __WELCOME_TEXT__;
 
 function FreeArcExtract(Callback: LongWord;
   Cmd1, Cmd2, Cmd3, Cmd4, Cmd5, Cmd6, Cmd7, Cmd8, Cmd9, Cmd10: PAnsiChar): Integer;
@@ -258,6 +266,10 @@ end;
 
 procedure InitializeWizard;
 begin
+  if WelcomeTitle <> '' then
+    WizardForm.WelcomeLabel1.Caption := WelcomeTitle;
+  if WelcomeText <> '' then
+    WizardForm.WelcomeLabel2.Caption := WelcomeText;
   if not OpenMusic then
     Exit;
   MusicCheck := TNewCheckBox.Create(WizardForm);
@@ -329,6 +341,7 @@ def generate_iss(config: InstallerConfig, assets: BrandingAssets) -> str:
         "SolidCompression=no",
         "WizardStyle=modern",
         "WizardSizePercent=100",
+        "DisableWelcomePage=no",
         f"WizardImageFile={assets.wizard_rel}",
         f"WizardSmallImageFile={assets.small_rel}",
         f"VersionInfoVersion={config.version_info_version}",
@@ -403,6 +416,8 @@ def generate_iss(config: InstallerConfig, assets: BrandingAssets) -> str:
         music_file = ""
     music_type = "mpegvideo"
 
+    welcome_title = " ".join(config.welcome_title.split())
+    welcome_text = config.welcome_text.replace("\r\n", "\n").replace("\r", "\n").strip()
     code = (
         _PASCAL_CODE
         .replace("__MUSIC_FILE__", music_file)
@@ -410,6 +425,8 @@ def generate_iss(config: InstallerConfig, assets: BrandingAssets) -> str:
         .replace("__MUSIC_LOOP__", _pascal_bool(config.music_loop))
         .replace("__MUSIC_AUTOSTART__", _pascal_bool(config.music_autostart))
         .replace("__MUSIC_VOLUME__", str(max(0, min(100, int(config.music_volume))) * 10))
+        .replace("__WELCOME_TITLE__", _pascal_string(welcome_title))
+        .replace("__WELCOME_TEXT__", _pascal_string(welcome_text))
     )
     lines.append(code.strip("\n"))
     return "\r\n".join(lines) + "\r\n"

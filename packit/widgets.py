@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import font as tkfont
+from tkinter import ttk
 from typing import Callable
 
 from .theme import COLORS, blend
@@ -35,6 +36,74 @@ def round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float,
         x1, y2, x1, y2 - radius, x1, y1 + radius, x1, y1,
     ]
     return canvas.create_polygon(points, smooth=True, splinesteps=24, **kwargs)
+
+
+class ScrollableFrame(tk.Frame):
+    """Vertical scroll area whose inner frame keeps the full width."""
+
+    def __init__(self, parent: tk.Misc, *, bg: str | None = None) -> None:
+        self._bg = bg or parent_bg(parent)
+        super().__init__(parent, bg=self._bg)
+        self.canvas = tk.Canvas(self, bg=self._bg, highlightthickness=0, bd=0, yscrollincrement=20)
+        self.scrollbar = ttk.Scrollbar(
+            self, orient="vertical", command=self.canvas.yview, style="M3.Vertical.TScrollbar",
+        )
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.inner = tk.Frame(self.canvas, bg=self._bg)
+        self._window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
+        self._scrollbar_visible = False
+        self.inner.bind("<Configure>", self._on_inner_configure)
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
+
+    def _on_inner_configure(self, _event: tk.Event | None = None) -> None:
+        box = self.canvas.bbox("all")
+        if box is None:
+            box = (0, 0, self.canvas.winfo_width(), self.inner.winfo_reqheight())
+        self.canvas.configure(scrollregion=box)
+        self._sync_scrollbar()
+
+    def _on_canvas_configure(self, event: tk.Event) -> None:
+        self.canvas.itemconfigure(self._window, width=event.width)
+        self._sync_scrollbar()
+
+    def _sync_scrollbar(self) -> None:
+        needed = self.inner.winfo_reqheight() > self.canvas.winfo_height() + 1
+        if needed and not self._scrollbar_visible:
+            self.scrollbar.pack(side="right", fill="y")
+            self._scrollbar_visible = True
+        elif not needed and self._scrollbar_visible:
+            self.scrollbar.pack_forget()
+            self._scrollbar_visible = False
+            self.canvas.yview_moveto(0.0)
+
+    def reset_scroll(self) -> None:
+        self.canvas.yview_moveto(0.0)
+        self.after_idle(self._sync_scrollbar)
+
+    def bind_wheel(self) -> None:
+        """Bind the mouse wheel on all current children so the page scrolls."""
+        def walk(widget: tk.Misc) -> None:
+            if isinstance(widget, (tk.Text, tk.Listbox)):
+                return
+            widget.bind("<MouseWheel>", self._on_mousewheel, add="+")
+            widget.bind("<Button-4>", self._on_mousewheel, add="+")
+            widget.bind("<Button-5>", self._on_mousewheel, add="+")
+            for child in widget.winfo_children():
+                walk(child)
+
+        walk(self.inner)
+
+    def _on_mousewheel(self, event: tk.Event) -> str | None:
+        if self.inner.winfo_reqheight() <= self.canvas.winfo_height() + 1:
+            return None
+        if getattr(event, "num", None) == 4:
+            step = -1
+        elif getattr(event, "num", None) == 5:
+            step = 1
+        else:
+            step = -1 if event.delta > 0 else 1
+        self.canvas.yview_scroll(step, "units")
+        return "break"
 
 
 class M3Button(tk.Canvas):
@@ -235,6 +304,85 @@ def text_field_geometry(entry_linespace: int, label_linespace: int, helper_lines
         "focus_width": max(2, round(entry_ls * 0.125)),
         "insert_width": max(1, round(entry_ls * 0.125)),
     }
+
+
+class M3TextArea(tk.Frame):
+    """Filled multiline field with an inset label and focus border."""
+
+    def __init__(self, parent: tk.Misc, label: str, variable: tk.StringVar, *,
+                 helper: str = "", height: int = 3,
+                 font: tuple[str, int, str] | None = None,
+                 label_font: tuple[str, int, str] | None = None,
+                 helper_font: tuple[str, int, str] | None = None) -> None:
+        self._parent_bg = parent_bg(parent)
+        super().__init__(parent, bg=self._parent_bg)
+        self.var = variable
+        self._font = font or ("DejaVu Sans", 10, "normal")
+        self._label_font = label_font or ("DejaVu Sans", 8, "normal")
+        self._helper_font = helper_font or ("DejaVu Sans", 9, "normal")
+        self._syncing = False
+        self.box = tk.Frame(
+            self, bg=COLORS.surface_container_highest, highlightthickness=1,
+            highlightbackground=COLORS.surface_container_highest,
+            highlightcolor=COLORS.primary, bd=0,
+        )
+        self.box.pack(fill="x")
+        self.label = tk.Label(
+            self.box, text=label, font=self._label_font, fg=COLORS.on_surface_variant,
+            bg=COLORS.surface_container_highest, anchor="w",
+        )
+        self.label.pack(fill="x", padx=12, pady=(8, 0))
+        self.text = tk.Text(
+            self.box, height=height, wrap="word", font=self._font,
+            bg=COLORS.surface_container_highest, fg=COLORS.on_surface,
+            insertbackground=COLORS.primary, selectbackground=COLORS.primary,
+            selectforeground=COLORS.on_primary, relief="flat", bd=0,
+            highlightthickness=0, padx=0, pady=0, undo=True,
+        )
+        self.text.pack(fill="x", padx=12, pady=(4, 10))
+        self.text.insert("1.0", variable.get())
+        self.text.edit_modified(False)
+        self.text.bind("<<Modified>>", self._on_modified)
+        self.text.bind("<FocusIn>", self._on_focus_in)
+        self.text.bind("<FocusOut>", self._on_focus_out)
+        self.helper_lbl: tk.Label | None = None
+        if helper:
+            self.helper_lbl = tk.Label(
+                self, text=helper, font=self._helper_font, fg=COLORS.on_surface_variant,
+                bg=self._parent_bg, justify="left", anchor="w", wraplength=460,
+            )
+            self.helper_lbl.pack(fill="x", pady=(4, 0))
+        variable.trace_add("write", self._on_var)
+
+    def _on_modified(self, _event: tk.Event) -> None:
+        if self._syncing or not self.text.edit_modified():
+            return
+        self._syncing = True
+        try:
+            self.var.set(self.text.get("1.0", "end-1c"))
+        finally:
+            self._syncing = False
+        self.text.edit_modified(False)
+
+    def _on_var(self, *_args: object) -> None:
+        if self._syncing:
+            return
+        value = self.var.get()
+        if self.text.get("1.0", "end-1c") == value:
+            return
+        self._syncing = True
+        try:
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", value)
+            self.text.edit_modified(False)
+        finally:
+            self._syncing = False
+
+    def _on_focus_in(self, _event: tk.Event) -> None:
+        self.box.configure(highlightbackground=COLORS.primary)
+
+    def _on_focus_out(self, _event: tk.Event) -> None:
+        self.box.configure(highlightbackground=COLORS.surface_container_highest)
 
 
 class M3TextField(tk.Frame):

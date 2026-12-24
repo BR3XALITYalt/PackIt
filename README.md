@@ -2,8 +2,9 @@
 
 PackIt is a Python desktop app that builds a Windows game installer. It
 compresses your game with the bundled copy of FreeArc, then compiles the
-installer with Inno Setup. You can add an installer icon, side art, a header
-logo, a brand color, background music, a license page and shortcuts.
+installer with Inno Setup. You can add an installer icon, side art, a custom
+Welcome page heading and message, a header logo, a brand color, background
+music, a license page and shortcuts.
 
 PackIt only reads your game folder. It writes build files to one temporary
 folder and removes that folder after every build, including failed and cancelled
@@ -81,10 +82,11 @@ scaling.
    (`-m7`). Each level makes one solid archive. You can also verify the archive
    with FreeArc before you compile.
 3. On the Artwork step, add an installer icon, tall wizard side art, a small
-   header logo, brand color and a `.txt` or `.rtf` license file. You can add
-   music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format. PackIt converts
-   it to MP3 and lets you set loop, autostart and volume. The preview shows the
-   Welcome page.
+   header logo, brand color and a `.txt` or `.rtf` license file. You can set the
+   Welcome heading and Welcome message. Leave them empty for the default text.
+   You can also add music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
+   PackIt converts it to MP3 and lets you set loop, autostart and volume. The
+   preview shows the Welcome page.
 4. On the Shortcuts step, choose the Start Menu shortcut, desktop shortcut and
    launch after install options. Players see a license page only when you add a
    license file.

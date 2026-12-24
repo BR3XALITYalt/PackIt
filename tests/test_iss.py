@@ -34,8 +34,11 @@ def test_default_script_sections_and_names():
     assert "#define MyAppVersion \"2.3.4-beta\"" in text
     assert "#define MyAppExeName \"bin\\run.exe\"" in text
     assert "#define MyLinkName \"My 'Game'\"" in text
+    assert "DisableWelcomePage=no" in text
     assert "WizardImageFile=assets\\wizard.bmp" in text
     assert "WizardSmallImageFile=assets\\small.bmp" in text
+    assert "WelcomeTitle = '';" in text
+    assert "WelcomeText = '';" in text
     assert "SetupIconFile=assets\\icon.ico" in text
     assert "VersionInfoVersion=2.3.4.0" in text
     assert 'MessagesFile: "compiler:Default.isl"' in text
@@ -115,6 +118,26 @@ def test_no_pascal_line_starts_with_section_bracket():
     for line in text.splitlines():
         if line.startswith("["):
             assert line in allowed, line
+
+
+def test_custom_welcome_text_is_added_to_the_script():
+    config = base_config(
+        welcome_title="Welcome to 'Glikstorm'",
+        welcome_text="First line.\r\n\r\nDon't miss the second line.",
+    )
+    text = generate_iss(config, assets())
+    assert "WelcomeTitle = 'Welcome to ''Glikstorm''';" in text
+    assert (
+        "WelcomeText = 'First line.'#13#10''#13#10'Don''t miss the second line.';"
+        in text
+    )
+    assert "WizardForm.WelcomeLabel1.Caption := WelcomeTitle;" in text
+    assert "WizardForm.WelcomeLabel2.Caption := WelcomeText;" in text
+
+
+def test_welcome_title_uses_single_line():
+    text = generate_iss(base_config(welcome_title="  Hello\n  World  "), assets())
+    assert "WelcomeTitle = 'Hello World';" in text
 
 
 def test_quotes_in_version_and_publisher_are_escaped():

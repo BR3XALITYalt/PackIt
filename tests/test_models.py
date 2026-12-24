@@ -131,13 +131,15 @@ def test_round_trip_json():
         publisher="Studio", install_folder="Quest", installer_name="Quest-Setup",
         output_dir="/out", compression=CompressionLevel.MAXIMUM, verify_archive=False,
         brand_color="#8B5CF6", icon_file="/a.ico", wizard_image="/b.png",
-        small_image="/c.png", license_file="/d.txt", music_file="/e.mp3",
+        small_image="/c.png", welcome_title="Welcome to Quest", welcome_text="Line one\nLine two",
+        license_file="/d.txt", music_file="/e.mp3",
         music_loop=False, music_autostart=False, music_volume=75,
         start_menu_shortcut=False, desktop_shortcut=True, launch_after_install=False,
         iscc_path="/tools/ISCC.exe",
     )
     data = config.to_dict()
     assert data["compression"] == "maximum"
+    assert data["welcome_text"] == "Line one\nLine two"
     assert InstallerConfig.from_dict(data) == config
 
 

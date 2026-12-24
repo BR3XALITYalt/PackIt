@@ -137,9 +137,35 @@ def test_color_volume_and_music_summary(app, tmp_path, game):
     assert "This will install Starlight Quest 2.3.4 on your computer." in app.preview_body.cget("text")
     assert app.preview_music_row.winfo_manager() == "pack"
 
+    app.vars["welcome_title"].set("Welcome to the Starlight Show")
+    app.vars["welcome_text"].set("Line one.\n\nLine two.")
+    pump(app.root, rounds=5, delay=0.04)
+    assert app.preview_title.cget("text") == "Welcome to the Starlight Show"
+    assert app.preview_body.cget("text") == "Line one.\n\nLine two."
+    assert app._collect_config().welcome_title == "Welcome to the Starlight Show"
+    assert app._collect_config().welcome_text == "Line one.\n\nLine two."
+    assert app.welcome_text_field.text.get("1.0", "end-1c") == "Line one.\n\nLine two."
+    app.welcome_text_field.text.delete("1.0", "end")
+    app.welcome_text_field.text.insert("1.0", "Typed message")
+    app.welcome_text_field.text.edit_modified(True)
+    pump(app.root, rounds=5, delay=0.04)
+    assert app.vars["welcome_text"].get() == "Typed message"
+    assert "Typed message" in app.preview_body.cget("text")
+
     app.vars["music_file"].set("")
     app._refresh_preview()
     assert app.preview_music_row.winfo_manager() == ""
+
+
+def test_artwork_page_scrolls_when_it_is_taller_than_the_window(app):
+    app._show_step(2)
+    pump(app.root, rounds=4)
+    assert app.content.inner.winfo_reqheight() > app.content.canvas.winfo_height()
+    assert app.content._scrollbar_visible is True
+    assert app.content.scrollbar.winfo_manager() == "pack"
+    app.content.canvas.yview_moveto(1.0)
+    app.root.update()
+    assert app.content.canvas.yview()[1] > 0.99
 
 
 def test_navigation_validates_current_step(app, tmp_path, game, monkeypatch):

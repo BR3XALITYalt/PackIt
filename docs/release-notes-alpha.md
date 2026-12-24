@@ -22,8 +22,12 @@ Inno Setup or FFmpeg.
 - Solid compression with the bundled FreeArc 0.666 (`-m3`, `-m5` or `-m7`).
 - Installer build with the bundled Inno Setup 6.7.4 compiler. You can pick a
   newer copy on the Build step.
-- Installer icon, wizard side art, small header logo, brand color and license
-  page.
+- Installer icon, wizard side art, custom Welcome page heading and message,
+  small header logo, brand color and license page.
+- The Welcome page shows the side artwork. You can use the PackIt default text
+  or write your own heading and message.
+- Step pages scroll when the window is small or display scaling is high, so no
+  control is cut off by the footer.
 - Optional music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
   PackIt converts non-MP3 music to MP3, with loop, autostart and volume
   settings.

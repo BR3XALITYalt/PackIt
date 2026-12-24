@@ -125,6 +125,8 @@ class InstallerConfig:
     icon_file: str = ""
     wizard_image: str = ""
     small_image: str = ""
+    welcome_title: str = ""
+    welcome_text: str = ""
     license_file: str = ""
 
     music_file: str = ""

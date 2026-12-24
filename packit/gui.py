@@ -41,7 +41,9 @@ from .widgets import (
     M3RadioRow,
     M3Switch,
     M3Swatch,
+    M3TextArea,
     M3TextField,
+    ScrollableFrame,
     StatusMark,
     parent_bg,
     round_rect,
@@ -191,6 +193,8 @@ class WizardApp:
             "icon_file": tk.StringVar(),
             "wizard_image": tk.StringVar(),
             "small_image": tk.StringVar(),
+            "welcome_title": tk.StringVar(),
+            "welcome_text": tk.StringVar(),
             "license_file": tk.StringVar(),
             "music_file": tk.StringVar(),
             "iscc_path": tk.StringVar(),
@@ -253,9 +257,9 @@ class WizardApp:
         self.main = tk.Frame(self.root, bg=COLORS.surface)
         self.main.pack(side="left", fill="both", expand=True)
         self._build_topbar()
-        self.content = tk.Frame(self.main, bg=COLORS.surface)
+        self.content = ScrollableFrame(self.main, bg=COLORS.surface)
         self.content.pack(side="top", fill="both", expand=True, padx=SPACE["xxl"], pady=(6, 0))
-        self.pages = [tk.Frame(self.content, bg=COLORS.surface) for _ in STEP_NAMES]
+        self.pages = [tk.Frame(self.content.inner, bg=COLORS.surface) for _ in STEP_NAMES]
         self._build_game_page(self.pages[0])
         self._build_compression_page(self.pages[1])
         self._build_branding_page(self.pages[2])
@@ -263,6 +267,7 @@ class WizardApp:
         self._build_build_page(self.pages[4])
         # Built after the pages so Tab order runs top bar, page controls, footer.
         self._build_footer()
+        self.content.bind_wheel()
 
     def _build_rail(self) -> None:
         rail_bg = COLORS.surface_container_low
@@ -656,6 +661,26 @@ class WizardApp:
             self.preset_swatches[name] = {"swatch": swatch, "label": name_lbl, "color": value}
 
         tk.Frame(left, bg=COLORS.outline_variant, height=1).pack(fill="x", pady=(6, 8))
+        self._label(left, "Welcome page", "title_medium").pack(anchor="w")
+        self._label(
+            left,
+            "Shown on the first setup page, beside the Wizard side artwork. Leave a field empty to use the default text.",
+            "body_small", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=470,
+        ).pack(anchor="w", pady=(2, 6))
+        self.welcome_title_field = self._field(
+            left, "Welcome heading", self.vars["welcome_title"],
+            helper="Leave empty for: Welcome to (game title) Setup Wizard.",
+        )
+        self.welcome_title_field.pack(fill="x", pady=(0, 8))
+        self.welcome_text_field = M3TextArea(
+            left, "Welcome message", self.vars["welcome_text"], height=3,
+            helper="The default message gives the game name, version and install advice.",
+            font=self._font("body_medium"), label_font=self._font("label_small"),
+            helper_font=self._font("body_small"),
+        )
+        self.welcome_text_field.pack(fill="x", pady=(0, 4))
+
+        tk.Frame(left, bg=COLORS.outline_variant, height=1).pack(fill="x", pady=(6, 8))
         self._label(left, "Music", "title_medium").pack(anchor="w")
         self._label(
             left, "Choose an audio file. PackIt converts it to MP3 for the Welcome page.",
@@ -902,9 +927,11 @@ class WizardApp:
         version = config.version.strip()
         app_ver = f"{name} {version}".strip()
         self.preview_window_title.configure(text=f"Setup - {name}")
-        self.preview_title.configure(text=f"Welcome to {name} Setup Wizard")
+        custom_title = " ".join(config.welcome_title.split())
+        self.preview_title.configure(text=custom_title or f"Welcome to {name} Setup Wizard")
+        custom_text = config.welcome_text.replace("\r\n", "\n").replace("\r", "\n").strip()
         self.preview_body.configure(
-            text=(
+            text=custom_text or (
                 f"This will install {app_ver} on your computer.\n\n"
                 "It is recommended that you close all other applications before continuing.\n\n"
                 "Click Next to continue, or Cancel to exit Setup."
@@ -1244,7 +1271,8 @@ class WizardApp:
         for key in ("brand_color",):
             self.vars[key].trace_add("write", lambda *_a: self._loading or self._refresh_color_widgets())
             self.vars[key].trace_add("write", self._schedule_preview)
-        for key in ("wizard_image", "small_image", "icon_file", "game_name", "version", "music_file"):
+        for key in ("wizard_image", "small_image", "icon_file", "game_name", "version", "music_file",
+                    "welcome_title", "welcome_text"):
             self.vars[key].trace_add("write", self._schedule_preview)
         self.vars["music_file"].trace_add("write", lambda *_a: self._loading or self._update_music_summary())
         self.bools["music_autostart"].trace_add("write", self._schedule_preview)
@@ -1259,6 +1287,7 @@ class WizardApp:
         for page in self.pages:
             page.pack_forget()
         self.pages[index].pack(fill="both", expand=True)
+        self.content.reset_scroll()
         heading, subheading = STEP_HEADINGS[index]
         self.step_lbl.configure(text=f"Step {index + 1} of {len(STEP_NAMES)}")
         self.heading_lbl.configure(text=heading)
