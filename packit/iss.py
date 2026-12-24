@@ -491,7 +491,7 @@ def generate_iss(config: InstallerConfig, assets: BrandingAssets) -> str:
         "[Files]",
         'Source: "assets\\unarc.dll"; DestDir: "{tmp}"; Flags: dontcopy noencryption deleteafterinstall',
         'Source: "payload.arc"; DestDir: "{tmp}"; Flags: dontcopy nocompression noencryption deleteafterinstall',
-        f'Source: "assets\\packit_manifest.txt"; DestDir: "{{app}}"; DestName: "{manifest_name}"; Flags: ignoreversion hidden',
+        f'Source: "assets\\packit_manifest.txt"; DestDir: "{{app}}"; DestName: "{manifest_name}"; Flags: ignoreversion; Attribs: hidden',
     ]
     if config.compression.uses_srep:
         lines += [

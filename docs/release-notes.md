@@ -1,13 +1,18 @@
-# PackIt 1.1.4
+# PackIt 1.1.5
 
 PackIt is a desktop maker for compressed Windows game installers. Keep your
 project files and test each installer before you share it.
 
-This release fixes a bug in 1.1.3. FreeArc 0.666 rejected the srep64 section
-in `arc.ini` because it had a `header` line that FreeArc does not support.
-That warning made every build fail, even Maximum, after the archive was made.
-The line is removed from the app config and from the installer's unarc.dll
-config, so builds complete again.
+This release fixes installer compilation in 1.1.4. Inno Setup rejected the
+`hidden` flag on the uninstall manifest entry. The manifest now uses the
+`Attribs: hidden` setting, so the file is hidden on Windows and the script
+compiles.
+
+The 1.1.4 release fixed a bug in 1.1.3. FreeArc 0.666 rejected the srep64
+section in `arc.ini` because it had a `header` line that FreeArc does not
+support. That warning made every build fail, even Maximum, after the archive
+was made. The line is removed from the app config and from the installer's
+unarc.dll config, so builds complete again.
 
 The 1.1.3 release lets the installer icon and the small header logo come from
 the game executable. On the Artwork step, click **Use game .exe** for either

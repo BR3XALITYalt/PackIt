@@ -52,7 +52,7 @@ def test_default_script_sections_and_names():
     manifest_name = f".packit-uninstall-{config.app_id}.manifest"
     assert "[UninstallDelete]" not in text
     assert 'Source: "assets\\packit_manifest.txt"; DestDir: "{app}"' in text
-    assert f'DestName: "{manifest_name}"; Flags: ignoreversion hidden' in text
+    assert f'DestName: "{manifest_name}"; Flags: ignoreversion; Attribs: hidden' in text
     assert f"ManifestFile = '{manifest_name}';" in text
     assert "WizardResizable" not in text
 
