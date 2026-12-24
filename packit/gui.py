@@ -1883,6 +1883,11 @@ class WizardApp:
         if self.destroyed:
             return
         self.destroyed = True
+        if self.about_window is not None:
+            try:
+                self._close_about()
+            except tk.TclError:
+                pass
         for after_id in (self._poll_id, self._preview_after_id, self._about_poll_id):
             if after_id is not None:
                 try:
