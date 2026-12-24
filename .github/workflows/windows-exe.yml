@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     tags:
-      - "v*-alpha*"
+      - "v*"
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -104,7 +104,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish alpha prerelease
+    name: Publish release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [build-windows]
     runs-on: ubuntu-latest
@@ -127,6 +127,8 @@ jobs:
           ls -lh upload
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" upload/* --clobber
-          else
+          elif [[ "$TAG" == *-alpha* ]]; then
             gh release create "$TAG" upload/* --prerelease --verify-tag --title "PackIt $TAG alpha" --notes-file docs/release-notes-alpha.md
+          else
+            gh release create "$TAG" upload/* --verify-tag --title "PackIt $TAG" --notes-file docs/release-notes.md
           fi

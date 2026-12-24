@@ -47,10 +47,11 @@ The Windows packages include Python, Tk, Pillow, PyAV, the bundled FreeArc files
 and the Inno Setup compiler. The workflow runs on every push and pull request.
 You can also start it from the Actions tab.
 
-To publish an alpha prerelease, push a tag such as `v1.0.0-alpha.1`. The release
-job uploads the Windows setup exe and the Windows portable exe to a GitHub
-prerelease. The workflow uses
-[docs/release-notes-alpha.md](docs/release-notes-alpha.md) as the release notes.
+To publish a release, push a tag such as `v1.0.0`. The release job uploads the
+Windows setup exe and the Windows portable exe to a normal GitHub release and
+uses [docs/release-notes.md](docs/release-notes.md) as the release notes.
+A tag with `-alpha` in it, such as `v1.0.0-alpha.6`, publishes a prerelease with
+[docs/release-notes-alpha.md](docs/release-notes-alpha.md) instead.
 
 To build the same exe on a Windows PC:
 
