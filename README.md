@@ -1,20 +1,32 @@
-# PackIt
+# Repacker
 
-PackIt is a Python desktop app that builds a Windows game installer. It
-compresses your game with the bundled copy of FreeArc, then compiles the
+Repacker is a Python desktop app that builds a Windows game installer. It
+compresses your game files with the bundled copy of FreeArc, then compiles the
 installer with Inno Setup. You can add an installer icon, side art, a custom
 Welcome page heading and message, a header logo, a brand color, background
 music, a license page and shortcuts.
 
-PackIt only reads your game folder. It writes build files to one temporary
+Repacker only reads your game folder. It writes build files to one temporary
 folder and removes that folder after every build, including failed and cancelled
 builds.
 
-![PackIt Game step](docs/screenshots/step1.png)
+The app files, build commands and release downloads still use the name PackIt.
+
+## Purpose and disclaimer
+
+Repacker is for legitimate personal game compression. Use it with game files
+you own, or with files you have permission to distribute. Do not use it to
+package, share or sell software or games you do not have the right to
+distribute.
+
+I am not liable for how you or anyone else uses this program. You are
+responsible for what you pack, share and distribute.
+
+![Repacker Game step](docs/screenshots/step1.png)
 
 ## What you need
 
-- Windows 10 or 11. PackIt builds Windows game installers, and the Windows app
+- Windows 10 or 11. Repacker builds Windows game installers, and the Windows app
   includes the FreeArc helper and the Inno Setup compiler.
 - Python 3.10 or newer with Tkinter (the standard python.org Windows installer
   includes it).
@@ -26,7 +38,7 @@ builds.
   installed from `requirements.txt` and included in the app builds, so you do
   not need a separate FFmpeg install.
 
-## Run PackIt
+## Run Repacker
 
 ```bash
 pip install -r requirements.txt
@@ -64,7 +76,7 @@ pyinstaller --noconfirm --clean --onefile --windowed --name PackIt `
   --add-data "vendor/inno;vendor/inno" app.pyw
 ```
 
-The Windows exe includes the Inno Setup compiler from `vendor/inno/`. PackIt
+The Windows exe includes the Inno Setup compiler from `vendor/inno/`. Repacker
 uses that copy first. To use a newer Inno Setup, install it and pick its
 `ISCC.exe` with **Locate ISCC.exe...** on the Build step.
 
@@ -86,19 +98,19 @@ scaling.
    header logo, brand color and a `.txt` or `.rtf` license file. You can set the
    Welcome heading and Welcome message. Leave them empty for the default text.
    You can also add music in MP3, WAV, OGG, FLAC, M4A, WMA, Opus or AIFF format.
-   PackIt converts it to MP3 and lets you set loop, autostart and volume. The
+   Repacker converts it to MP3 and lets you set loop, autostart and volume. The
    preview shows the Welcome page.
 4. On the Shortcuts step, choose the Start Menu shortcut, desktop shortcut and
    launch after install options. Players see a license page only when you add a
    license file.
-5. On the Build step, review the summary and click **Build installer**. PackIt
+5. On the Build step, review the summary and click **Build installer**. Repacker
    shows the stage, percentage, and the FreeArc and Inno Setup logs. You can
    cancel at any time. When the build finishes, click **Open output folder**.
 
 Save and open your settings as a small `.packit.json` project file from the top
 bar (or with `Ctrl+S` and `Ctrl+O`).
 
-![PackIt Artwork step](docs/screenshots/step3.png)
+![Repacker Artwork step](docs/screenshots/step3.png)
 
 ## What the finished installer does
 
@@ -116,7 +128,7 @@ bar (or with `Ctrl+S` and `Ctrl+O`).
 The installer is not code-signed. Windows SmartScreen may warn players until you
 sign it with your own certificate.
 
-![PackIt Build step](docs/screenshots/build.png)
+![Repacker Build step](docs/screenshots/build.png)
 
 ## How it is built
 
@@ -138,19 +150,19 @@ tests/           tests for the core pieces, theme contrast and the GUI flow
 app.pyw          double-click launcher
 ```
 
-PackIt stores the payload as one solid FreeArc archive. The setup program uses
+Repacker stores the payload as one solid FreeArc archive. The setup program uses
 FreeArc's `unarc.dll` with Inno Setup's `CreateCallback` support, so players do
-not need FreeArc installed. PackIt saves wizard images as 24-bit BMP so Inno
+not need FreeArc installed. Repacker saves wizard images as 24-bit BMP so Inno
 Setup 6.x can read them.
 
-PackIt converts non-MP3 music to stereo MP3 at 44.1 kHz and 192 kbps constant bit
-rate with PyAV. Constant bit rate avoids seek and duration problems that some
-Windows MCI devices have with VBR files. The installer plays that MP3 through
-Windows MCI, so players do not need extra audio codecs.
+Repacker converts non-MP3 music to stereo MP3 at 44.1 kHz and 192 kbps constant
+bit rate with PyAV. Constant bit rate avoids seek and duration problems that
+some Windows MCI devices have with VBR files. The installer plays that MP3
+through Windows MCI, so players do not need extra audio codecs.
 
 FreeArc is distributed under GPLv2; see `vendor/freearc/LICENSE.txt` and
 `vendor/freearc/GPL-2.0.txt`. Inno Setup is included in the Windows packages
-under its own license; see `vendor/inno/license.txt`. PackIt itself is GPLv3
+under its own license; see `vendor/inno/license.txt`. Repacker itself is GPLv3
 (see `LICENSE`).
 
 ## Tests
