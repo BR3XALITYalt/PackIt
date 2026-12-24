@@ -344,7 +344,7 @@ class WizardApp:
         self._rail_status_labels = {key: lbl for key, _mark, lbl in status_rows}
         self._label(bottom, f"PackIt {__version__}  GPLv3", "label_small",
                     fg=COLORS.on_surface_variant, bg=rail_bg, anchor="w").pack(fill="x", pady=(4, 0))
-        self.about_btn = self._button(bottom, "About", self._open_about, kind="outlined", compact=True)
+        self.about_btn = self._button(bottom, "About", self._open_about, kind="text", compact=True)
         self.about_btn.pack(anchor="w", pady=(8, 0))
 
     def _activate_rail(self, index: int, canvas: tk.Canvas) -> None:
@@ -1609,36 +1609,43 @@ class WizardApp:
             try:
                 if existing.winfo_exists():
                     existing.lift()
-                    existing.focus_set()
+                    try:
+                        existing.grab_set()
+                    except tk.TclError:
+                        pass
+                    self.about_close_btn.focus_set()
                     return
             except tk.TclError:
                 pass
         window = tk.Toplevel(self.root)
         window.title("About PackIt!")
-        window.configure(bg=COLORS.surface)
+        window.configure(bg=COLORS.surface_container_high)
         window.resizable(False, False)
         window.transient(self.root)
         window.protocol("WM_DELETE_WINDOW", self._close_about)
         window.bind("<Escape>", lambda _e: self._close_about())
+        window.bind("<Tab>", lambda _e: self._cycle_about_focus(False))
+        window.bind("<Shift-Tab>", lambda _e: self._cycle_about_focus(True))
+        window.bind("<ISO_Left_Tab>", lambda _e: self._cycle_about_focus(True))
         self.about_window = window
         self.update_result = None
         self._about_poll_id = None
         self._about_update_queue = None
 
-        body = tk.Frame(window, bg=COLORS.surface)
-        body.pack(fill="both", expand=True, padx=24, pady=20)
+        body = tk.Frame(window, bg=COLORS.surface_container_high)
+        body.pack(fill="both", expand=True, padx=SPACE["xl"], pady=SPACE["xl"])
 
-        header = tk.Frame(body, bg=COLORS.surface)
+        header = tk.Frame(body, bg=COLORS.surface_container_high)
         header.pack(fill="x")
         primary_rgb = tuple(int(COLORS.primary[i:i + 2], 16) for i in (1, 3, 5))
         try:
             icon = make_default_icon(primary_rgb).resize((56, 56), Image.LANCZOS)
             self._about_icon_photo = ImageTk.PhotoImage(icon)
-            tk.Label(header, image=self._about_icon_photo, bg=COLORS.surface, bd=0).pack(side="left")
+            tk.Label(header, image=self._about_icon_photo, bg=COLORS.surface_container_high, bd=0).pack(side="left")
         except Exception:
             self._about_icon_photo = None
-        titles = tk.Frame(header, bg=COLORS.surface)
-        titles.pack(side="left", padx=(14, 0), fill="x", expand=True)
+        titles = tk.Frame(header, bg=COLORS.surface_container_high)
+        titles.pack(side="left", padx=(SPACE["lg"], 0), fill="x", expand=True)
         self.about_title_lbl = self._label(titles, "PackIt!", "headline", anchor="w")
         self.about_title_lbl.pack(anchor="w")
         self.about_version_lbl = self._label(titles, f"Version {__version__}", "body_medium",
@@ -1649,9 +1656,9 @@ class WizardApp:
             body,
             "PackIt repacks your game files and builds a Windows installer with the bundled FreeArc and Inno Setup.",
             "body_medium", fg=COLORS.on_surface_variant, justify="left", anchor="w", wraplength=430,
-        ).pack(fill="x", pady=(14, 12))
+        ).pack(fill="x", pady=(SPACE["lg"], SPACE["md"]))
 
-        info = tk.Frame(body, bg=COLORS.surface_container_low)
+        info = tk.Frame(body, bg=COLORS.surface_container_high)
         info.pack(fill="x")
         info_rows = (
             ("Purpose", "Personal game repacking and Windows installer builds."),
@@ -1660,22 +1667,24 @@ class WizardApp:
             ("Use", "Only repack game files you own or have permission to distribute."),
         )
         for index, (title, value) in enumerate(info_rows):
-            row = tk.Frame(info, bg=COLORS.surface_container_low)
-            row.pack(fill="x", padx=12, pady=(8 if index == 0 else 4, 8 if index == len(info_rows) - 1 else 4))
+            if index > 0:
+                tk.Frame(info, bg=COLORS.outline_variant, height=1).pack(fill="x")
+            row = tk.Frame(info, bg=COLORS.surface_container_high)
+            row.pack(fill="x", pady=SPACE["sm"])
             self._label(row, title, "label_small", fg=COLORS.on_surface_variant,
-                        bg=COLORS.surface_container_low, width=13, anchor="nw").pack(side="left", anchor="n")
-            self._label(row, value, "body_small", bg=COLORS.surface_container_low,
+                        bg=COLORS.surface_container_high, width=13, anchor="nw").pack(side="left", anchor="n")
+            self._label(row, value, "body_small", bg=COLORS.surface_container_high,
                         justify="left", anchor="w", wraplength=330).pack(side="left", fill="x", expand=True)
 
-        self._label(body, "Updates", "title_medium").pack(anchor="w", pady=(14, 2))
+        self._label(body, "Updates", "title_medium").pack(anchor="w", pady=(SPACE["md"], 2))
         self.update_status_var = tk.StringVar(value="Not checked yet.")
         self.update_status_lbl = self._label(
             body, "", "body_small", fg=COLORS.on_surface_variant,
             textvariable=self.update_status_var, justify="left", anchor="w", wraplength=430,
         )
         self.update_status_lbl.pack(fill="x")
-        update_row = tk.Frame(body, bg=COLORS.surface)
-        update_row.pack(fill="x", pady=(8, 0))
+        update_row = tk.Frame(body, bg=COLORS.surface_container_high)
+        update_row.pack(fill="x", pady=(SPACE["sm"], 0))
         self.update_check_btn = self._button(
             update_row, "Check for updates", self._start_update_check, kind="outlined", compact=True,
         )
@@ -1684,19 +1693,65 @@ class WizardApp:
             update_row, "Open download page", self._open_update_page, kind="filled", compact=True,
         )
 
-        footer = tk.Frame(body, bg=COLORS.surface)
-        footer.pack(fill="x", pady=(16, 0))
-        self.about_close_btn = self._button(footer, "Close", self._close_about, kind="filled")
+        footer = tk.Frame(body, bg=COLORS.surface_container_high)
+        footer.pack(fill="x", pady=(SPACE["lg"], 0))
+        self.about_close_btn = self._button(footer, "Close", self._close_about, kind="text")
         self.about_close_btn.pack(side="right")
 
-        window.update_idletasks()
-        width = 480
-        height = max(window.winfo_reqheight(), 420) + 16
-        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
-        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 2)
-        window.geometry(f"{width}x{height}+{x}+{y}")
-        self.about_close_btn.focus_set()
+        self._fit_about_window(center=True)
+        window.after_idle(self._grab_about)
         self._start_update_check()
+
+    def _fit_about_window(self, *, center: bool) -> None:
+        window = self.about_window
+        if window is None:
+            return
+        try:
+            if not window.winfo_exists():
+                return
+            window.update_idletasks()
+        except tk.TclError:
+            return
+        width = max(480, window.winfo_reqwidth())
+        height = max(420, window.winfo_reqheight()) + 16
+        if center:
+            x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - width) // 2)
+            y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - height) // 2)
+        else:
+            x, y = window.winfo_x(), window.winfo_y()
+        window.geometry(f"{width}x{height}+{x}+{y}")
+
+    def _grab_about(self) -> None:
+        window = self.about_window
+        if window is None:
+            return
+        try:
+            if not window.winfo_exists():
+                return
+            window.grab_set()
+            self.about_close_btn.focus_set()
+        except tk.TclError:
+            pass
+
+    def _cycle_about_focus(self, backwards: bool) -> str:
+        window = self.about_window
+        if window is None:
+            return "break"
+        controls = [self.update_check_btn]
+        if self.update_open_btn.winfo_manager():
+            controls.append(self.update_open_btn)
+        controls.append(self.about_close_btn)
+        try:
+            current = window.focus_get()
+        except (tk.TclError, KeyError):
+            current = None
+        if current in controls:
+            index = controls.index(current)
+            target = controls[(index + (-1 if backwards else 1)) % len(controls)]
+        else:
+            target = controls[-1] if backwards else controls[0]
+        target.focus_set()
+        return "break"
 
     def _close_about(self) -> None:
         window = self.about_window
@@ -1716,6 +1771,11 @@ class WizardApp:
             window.destroy()
         except tk.TclError:
             pass
+        if not self.destroyed:
+            try:
+                self.about_btn.focus_set()
+            except tk.TclError:
+                pass
 
     def _start_update_check(self) -> None:
         window = self.about_window
@@ -1788,12 +1848,13 @@ class WizardApp:
                     f"Version {payload.latest_version} is available. You have {payload.current_version}."
                 )
                 if payload.release_url:
-                    self.update_open_btn.pack(side="left", padx=(8, 0))
+                    self.update_open_btn.pack(side="left", padx=(SPACE["sm"], 0))
                 else:
                     self.update_open_btn.pack_forget()
             else:
                 self.update_status_var.set(f"You have the latest version ({payload.current_version}).")
                 self.update_open_btn.pack_forget()
+            self._fit_about_window(center=False)
         else:
             self.update_result = None
             detail = str(payload).strip()
@@ -1801,6 +1862,7 @@ class WizardApp:
                 f"Could not check for updates. {detail}" if detail else "Could not check for updates."
             )
             self.update_open_btn.pack_forget()
+            self._fit_about_window(center=False)
 
     def _open_update_page(self) -> None:
         result = self.update_result

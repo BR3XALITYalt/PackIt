@@ -89,6 +89,7 @@ def test_starts_on_game_step(app):
     assert app.preview_side is not None
     assert app.rail_items and len(app.rail_items) == 5
     assert app.about_btn.text == "About"
+    assert app.about_btn._kind == "text"
     assert app.about_btn.winfo_manager() == "pack"
 
 
@@ -519,8 +520,10 @@ def test_about_dialog_shows_info_and_update(app, monkeypatch):
     app.about_btn.invoke()
     assert app.about_window is not None
     app.root.update()
+    assert app.about_window.cget("bg") == COLORS.surface_container_high
     assert app.about_title_lbl.cget("text") == "PackIt!"
     assert app.about_version_lbl.cget("text") == "Version 1.0.1"
+    assert app.about_close_btn._kind == "text"
     assert wait_until(app.root, lambda: "1.0.2 is available" in app.update_status_var.get())
     pump(app.root, rounds=3)
 
@@ -534,6 +537,26 @@ def test_about_dialog_shows_info_and_update(app, monkeypatch):
 
     app._close_about()
     assert app.about_window is None
+
+
+def test_about_dialog_cycles_focus_between_actions(app, monkeypatch):
+    monkeypatch.setattr(
+        gui, "check_for_update",
+        lambda version: gui.UpdateInfo(version, version, "https://example.test", False),
+    )
+    app._open_about()
+    assert wait_until(app.root, lambda: "latest version" in app.update_status_var.get())
+    pump(app.root, rounds=3)
+
+    app.about_close_btn.focus_force()
+    app.root.update()
+    app._cycle_about_focus(False)
+    app.root.update()
+    assert app.about_window.focus_get() is app.update_check_btn
+    app._cycle_about_focus(True)
+    app.root.update()
+    assert app.about_window.focus_get() is app.about_close_btn
+    app._close_about()
 
 
 def test_about_dialog_shows_update_error(app, monkeypatch):
